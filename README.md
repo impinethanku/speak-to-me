@@ -12,6 +12,8 @@ What this fork changes:
 - Short pauses between paragraphs: speech is made a few sentences at a time, three pieces at once, and streamed into one player.
 - **Ctrl+Alt+M** or the Whalesong item in the status bar turns auto-read off and on. **Ctrl+Alt+R** reads the latest reply, or stops it.
 - Starts at 1.25x speed.
+- Voice, speed, pitch and volume are on the main tab, not behind the settings button.
+- Windows' built-in voices (offline, no internet needed) can be picked instead of Edge's online voices. They don't support pitch or word highlighting.
 
 The original README follows.
 

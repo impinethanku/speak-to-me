@@ -797,6 +797,12 @@ const sliders = {
 } as const;
 type Slider = keyof typeof sliders;
 const SPEED_PRESETS = [-25, 0, 25, 50, 100];
+
+// Windows' own voices come from the worker with ids starting "win:" (offline, no word timings, no pitch).
+const WIN = "win:";
+const isWin = (shortName: string) => shortName.startsWith(WIN);
+const nameOf = (v: { ShortName: string; Locale: string }) =>
+  isWin(v.ShortName) ? v.ShortName.slice(WIN.length).replace(/^Microsoft /, "").replace(/ Desktop$/, "") : voiceName(v.ShortName, v.Locale);
 const SWITCHES = ["autoRead", "pasteRead", "wordHighlight"] as const;
 const RULE_SELECTS = ["code", "links", "paths", "ids", "tables"] as const;
 
@@ -810,7 +816,7 @@ function paint(key: Slider, value: number) {
 
 function renderSettings() {
   const v = voiceList.find((x) => x.ShortName === settings.voice);
-  const who = v ? voiceName(v.ShortName, v.Locale) : "This voice";
+  const who = v ? nameOf(v) : "This voice";
   $("tuning-for").textContent = `${who}'s speed, pitch and volume`;
   $("tuning-for").title = "Remembered separately for each voice";
   $<HTMLButtonElement>("tuning-reset").hidden = !settings.tuning[settings.voice];
@@ -824,8 +830,30 @@ function renderSettings() {
   $<HTMLInputElement>("rule-shortCode").disabled = settings.rules.code !== "mention";
   ui.include.value = settings.include;
   if ([...ui.voice.options].some((o) => o.value === settings.voice)) ui.voice.value = settings.voice;
+  const win = isWin(settings.voice);
+  $<HTMLSelectElement>("voice-source").value = win ? "windows" : "edge";
+  const pitch = $<HTMLInputElement>("pitch");
+  pitch.disabled = win;
+  pitch.title = win ? "Windows voices don't support pitch" : "";
   renderFavourites();
 }
+
+$<HTMLSelectElement>("voice-source").addEventListener("change", (e) => {
+  const select = e.target as HTMLSelectElement;
+  const win = select.value === "windows";
+  if (win === isWin(settings.voice)) return;
+  save(win ? "lastEdgeVoice" : "lastWinVoice", settings.voice);
+  const remembered = load<string>(win ? "lastWinVoice" : "lastEdgeVoice", "");
+  const pool = voiceList.filter((v) => isWin(v.ShortName) === win);
+  const pick = pool.find((v) => v.ShortName === remembered) ?? pool.find((v) => v.Locale.startsWith("en")) ?? pool[0];
+  if (!pick) {
+    select.value = win ? "edge" : "windows";
+    return setStatus(win ? "No Windows voices found on this computer." : "Edge voices haven't loaded yet.", true);
+  }
+  setSettings({ voice: pick.ShortName });
+  showVoices(voiceList);
+  hear(0);
+});
 
 $("presets").append(
   ...SPEED_PRESETS.map((rate) => {
@@ -885,7 +913,7 @@ function hear(delay = 350, voice = settings.voice) {
   sampleTimer = setTimeout(async () => {
     const controller = (sampleRequest = new AbortController());
     const known = voiceList.find((v) => v.ShortName === voice);
-    const name = known ? voiceName(known.ShortName, known.Locale).split(" ")[0] : "your voice";
+    const name = known ? nameOf(known).split(" ")[0] : "your voice";
     setStatus(`Previewing ${name}…`);
     try {
       const clip = await make(`Hi, I'm ${name}. This is how I'll sound reading your replies.`, { ...settings, voice, ...tuningFor(voice) }, controller.signal);
@@ -937,7 +965,7 @@ function renderFavourites() {
     pick.title = short === settings.voice ? "The voice in use" : "Use this voice";
     const name = document.createElement("span");
     name.className = "fav-name";
-    name.textContent = v ? voiceName(v.ShortName, v.Locale) : short;
+    name.textContent = v ? nameOf(v) : short;
     const sub = document.createElement("span");
     sub.className = "fav-sub";
     const t = settings.tuning[short];
@@ -1049,7 +1077,7 @@ function renderVoiceSwitch() {
   const select = $<HTMLSelectElement>("voice-switch");
   const label = (short: string) => {
     const v = voiceList.find((x) => x.ShortName === short);
-    return v ? voiceName(v.ShortName, v.Locale) : short;
+    return v ? nameOf(v) : short;
   };
   const shorts = settings.favourites.includes(settings.voice) ? settings.favourites : [settings.voice, ...settings.favourites];
   const options = shorts.map((short) => new Option(label(short), short));
@@ -1083,14 +1111,15 @@ const localeName = (locale: string) => {
 
 function showVoices(voices: Voice[]) {
   voiceList = voices;
-  const groups = Map.groupBy(voices, (v) => localeName(v.Locale));
+  // The list shows the voices of the chosen source only.
+  const groups = Map.groupBy(voices.filter((v) => isWin(v.ShortName) === isWin(settings.voice)), (v) => localeName(v.Locale));
   ui.voice.replaceChildren(
     ...[...groups]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([language, list]) => {
         const group = document.createElement("optgroup");
         group.label = language;
-        for (const v of list) group.append(new Option(`${voiceName(v.ShortName, v.Locale)} (${v.Gender})`, v.ShortName));
+        for (const v of list) group.append(new Option(`${nameOf(v)} (${v.Gender})`, v.ShortName));
         return group;
       }),
   );
@@ -1099,12 +1128,12 @@ function showVoices(voices: Voice[]) {
 }
 
 async function loadVoices() {
-  const cached = load<{ at: number; voices: Voice[] } | null>("voices", null);
+  const cached = load<{ at: number; voices: Voice[] } | null>("voices2", null);
   if (cached?.voices.length) showVoices(cached.voices);
   if (cached && Date.now() - cached.at < VOICES_MAX_AGE_MS) return;
   try {
     const voices = await request<Voice[]>("voices");
-    save("voices", { at: Date.now(), voices });
+    save("voices2", { at: Date.now(), voices });
     showVoices(voices);
   } catch (error) {
     if (cached) return;

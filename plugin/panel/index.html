@@ -28,28 +28,18 @@
       </label>
       <p id="following" class="hint"></p>
       <label class="toggle autoread"><span>Read new replies aloud</span><input id="autoRead" type="checkbox" role="switch" /></label>
-      <div id="replies" class="replies" aria-live="polite"></div>
-      <p id="empty" class="empty" hidden></p>
-    </section>
-
-    <!-- ---------- paste ---------- -->
-    <section id="view-paste" class="view" hidden>
-      <h2 class="view-title">Paste text</h2>
-      <p class="hint">For anything the Replies list can't see: paste text and it's read straight away.</p>
-      <textarea id="input" aria-label="Text to read" placeholder="Paste text here (Ctrl+V)" spellcheck="false"></textarea>
-      <div id="paste-reader" class="reader" hidden></div>
-      <div class="row">
-        <button id="edit" class="link" hidden>Edit text</button>
-        <button id="clear" class="link">Clear</button>
-        <button id="read-paste" class="button">Read it</button>
-      </div>
-    </section>
-
-    <!-- ---------- settings ---------- -->
-    <section id="view-settings" class="view settings-view" hidden>
-      <h2 class="view-title">Whalesong settings</h2>
-      <div class="group">
-        <h2>Voice</h2>
+      <details class="group voicebar" open>
+        <summary><h2>Voice</h2></summary>
+        <label class="field">
+          <span class="field-head">Source</span>
+          <span class="select">
+            <select id="voice-source">
+              <option value="edge">Microsoft Edge voices (online, natural)</option>
+              <option value="windows">Windows built-in voices (offline)</option>
+            </select>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+          </span>
+        </label>
         <div class="field">
           <div class="field-head"><span>Favourites</span><output id="fav-count"></output></div>
           <div id="favourites" class="favourites"></div>
@@ -79,8 +69,27 @@
           <div class="field-head"><label for="volume">Volume</label><output id="volume-out" for="volume"></output></div>
           <input id="volume" type="range" min="-50" max="50" step="5" />
         </div>
-      </div>
+      </details>
+      <div id="replies" class="replies" aria-live="polite"></div>
+      <p id="empty" class="empty" hidden></p>
+    </section>
 
+    <!-- ---------- paste ---------- -->
+    <section id="view-paste" class="view" hidden>
+      <h2 class="view-title">Paste text</h2>
+      <p class="hint">For anything the Replies list can't see: paste text and it's read straight away.</p>
+      <textarea id="input" aria-label="Text to read" placeholder="Paste text here (Ctrl+V)" spellcheck="false"></textarea>
+      <div id="paste-reader" class="reader" hidden></div>
+      <div class="row">
+        <button id="edit" class="link" hidden>Edit text</button>
+        <button id="clear" class="link">Clear</button>
+        <button id="read-paste" class="button">Read it</button>
+      </div>
+    </section>
+
+    <!-- ---------- settings ---------- -->
+    <section id="view-settings" class="view settings-view" hidden>
+      <h2 class="view-title">Whalesong settings</h2>
       <div class="group">
         <h2>What gets read</h2>
         <label class="field">

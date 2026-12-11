@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { Reply } from "./replies.ts";
 import { speakable, type SpeechRules } from "./speech.ts";
 import { splitSentences } from "./text.ts";
+import { isWindowsVoice, windowsSynthesize } from "./winvoice.ts";
 
 export type Prefs = {
   autoRead: boolean;
@@ -115,7 +116,7 @@ async function say(text: string) {
     const { voice, rate, pitch, volume } = prefs;
     const clip = await deps.speak({ text, voice, rate, pitch, volume }, controller.signal);
     const last = clip.boundaries.at(-1);
-    await play(Buffer.from(clip.audio, "base64"), last ? (last.offset + last.duration) / HNS + TAIL : undefined, controller.signal);
+    await play(Buffer.from(clip.audio, "base64"), last ? (last.offset + last.duration) / HNS + TAIL : undefined, controller.signal, isWindowsVoice(voice) ? "wav" : "mp3");
   } catch {
     // the spoken note is only a courtesy
   } finally {
@@ -249,6 +250,7 @@ async function read(reply: Reply, from = "") {
   const { voice, rate, pitch, volume } = prefs;
   const text = from + speakable(prefs.include === "full" ? reply.full : reply.answer, prefs.rules);
   const parts = pieces(text);
+  if (isWindowsVoice(voice)) return readWindows(parts, { voice, rate, volume }, controller);
   const prosody = { voice, rate, pitch, volume };
   const make = async (t: string) => {
     try {
@@ -330,8 +332,27 @@ function openStream(signal: AbortSignal) {
 }
 
 let fileNo = 0;
-async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal) {
-  const file = join(tmpdir(), `whalesong-${process.pid}-${fileNo++ % 4}.mp3`);
+/** Windows voices are made locally and fast: the first piece alone so speech starts at once, then the rest. */
+async function readWindows(parts: string[], prosody: { voice: string; rate: string; volume: string }, controller: AbortController) {
+  const { signal } = controller;
+  try {
+    const halves = [parts.slice(0, 1), parts.slice(1)].filter((h) => h.length).map((h) => windowsSynthesize(h.join(" "), prosody));
+    for (const half of halves) half.catch(() => {});
+    for (const half of halves) {
+      const wav = await half;
+      if (signal.aborted) return;
+      await play(wav, undefined, signal, "wav");
+      if (signal.aborted) return;
+    }
+  } catch (error) {
+    if (!signal.aborted) deps?.log(`Whalesong background: Windows voice failed: ${(error as Error).message}`);
+  } finally {
+    if (reading === controller) reading = undefined;
+  }
+}
+
+async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3") {
+  const file = join(tmpdir(), `whalesong-${process.pid}-${fileNo++ % 4}.${ext}`);
   await writeFile(file, audio);
   const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
   try {

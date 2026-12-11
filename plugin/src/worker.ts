@@ -17,6 +17,7 @@ import type { Conversation, Reply } from "./replies.ts";
 import { engine } from "./sqlite.ts";
 import { focus } from "./sources/focus.ts";
 import * as bg from "./background.ts";
+import { isWindowsVoice, windowsSynthesize, windowsVoices } from "./winvoice.ts";
 
 // ---------- speech ----------
 
@@ -52,6 +53,10 @@ export async function speak(input: unknown, signal?: AbortSignal) {
   if (typeof text !== "string" || !text.trim() || text.length > MAX_TEXT) throw invalid("text must be 1-2000 characters");
   if (![voice, rate, pitch, volume].every((v) => typeof v === "string")) throw invalid("voice, rate, pitch and volume are strings");
   const prosody = { voice, rate, pitch, volume } as Prosody;
+  if (isWindowsVoice(prosody.voice)) {
+    // Offline Windows voice: a WAV the panel decodes like Edge's MP3, without word timings.
+    return serial(async () => ({ audio: (await windowsSynthesize(text, prosody)).toString("base64"), boundaries: [] }));
+  }
   return serial(async () => {
     const started = Date.now();
     for (let attempt = 1; ; attempt++) {
@@ -194,7 +199,8 @@ function guard() {
 const activate: Activate = (orca) => {
   guard();
   orca.panels.handle("speak", (input, { signal }) => speak(input, signal));
-  orca.panels.handle("voices", () => listVoices());
+  // Edge voices, then Windows' own (ids start with "win:").
+  orca.panels.handle("voices", async () => [...(await listVoices()), ...(await windowsVoices())]);
   orca.panels.handle("conversations", async (input) => {
     const { force = false } = (input ?? {}) as { force?: boolean };
     return { ...(await list(force)), engine: await engine() };
