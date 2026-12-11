@@ -4,6 +4,7 @@ An enhanced fork of [Whalesong](https://github.com/adamski93/whalesong-for-orca)
 
 What this fork changes:
 
+- Works on Windows out of the box: Orca's chats are read from `%APPDATA%\orca` instead of `~/.config/orca`, where the original found nothing.
 - New replies are read aloud as soon as the agent finishes, even with the sidebar closed or another tab in front. Playback runs in the plugin's worker through `ffplay`, so FFmpeg needs to be installed.
 - The worker starts with Orca and isn't shut down when idle, so nothing needs to be opened after a restart.
 - Replies from every Orca chat are read, with the bot's name first when it isn't the chat on screen. Look around runs and bots answering each other's mail are skipped.

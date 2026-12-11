@@ -10,12 +10,10 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { query } from "../sqlite.ts";
-import { chatDb } from "./chat.ts";
+import { chatDb, orcaDir } from "./chat.ts";
 
-const orcaDir = () => process.env.ORCA_USER_DATA ?? join(homedir(), ".config", "orca");
 
 function profileDb(): string | null {
   try {
