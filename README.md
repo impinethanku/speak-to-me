@@ -1,3 +1,22 @@
+# Whalesong Alert
+
+An enhanced fork of [Whalesong](https://github.com/adamski93/whalesong-for-orca) by Adam Sadler, focused on automatic voice notifications and background playback for Orca.
+
+What this fork changes:
+
+- New replies are read aloud as soon as the agent finishes, even with the sidebar closed or another tab in front. Playback runs in the plugin's worker through `ffplay`, so FFmpeg needs to be installed.
+- The worker starts with Orca and isn't shut down when idle, so nothing needs to be opened after a restart.
+- Replies from every Orca chat are read, with the bot's name first when it isn't the chat on screen. Look around runs and bots answering each other's mail are skipped.
+- A message sent while the agent is still working no longer makes Whalesong read a progress note or an older reply.
+- Speech starts within a couple of seconds instead of about ten: it checks for new replies every second and sends the first sentence on its own.
+- Short pauses between paragraphs: speech is made a few sentences at a time, three pieces at once, and streamed into one player.
+- **Ctrl+Alt+M** or the Whalesong item in the status bar turns auto-read off and on. **Ctrl+Alt+R** reads the latest reply, or stops it.
+- Starts at 1.25x speed.
+
+The original README follows.
+
+---
+
 # ![Whalesong for Orca](docs/hero.svg)
 
 A play button for every agent reply in [Orca](https://orca.dev). Open **Whalesong** in the right
