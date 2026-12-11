@@ -51,7 +51,7 @@ const AHEAD = 3;
 /** Pause kept after a piece's last word. Clips end with about a second of silence. */
 const TAIL = 0.2;
 const HNS = 1e7;
-const PREFS_FILE = join(tmpdir(), "whalesong-prefs.json");
+const PREFS_FILE = join(tmpdir(), "speak-to-me-prefs.json");
 const FFPLAY = ["ffplay", "C:\\ffmpeg\\bin\\ffplay.exe"];
 
 let deps: Deps | undefined;
@@ -62,7 +62,7 @@ let prefs: Prefs | undefined = (() => {
     return undefined;
   }
 })();
-const MUTE_FILE = join(tmpdir(), "whalesong-muted.json");
+const MUTE_FILE = join(tmpdir(), "speak-to-me-muted.json");
 let muted = existsSync(MUTE_FILE);
 let panelSeen = 0;
 let ticking = false;
@@ -110,8 +110,8 @@ export async function setMuted(next: boolean, announce = false) {
   }
   stopReading();
   onMuted?.(muted);
-  deps?.log(`Whalesong background: auto-read ${muted ? "off" : "on"}`);
-  if (announce) await say(muted ? "Whalesong off." : "Whalesong on.");
+  deps?.log(`Speak to Me: auto-read ${muted ? "off" : "on"}`);
+  if (announce) await say(muted ? "Speak to Me off." : "Speak to Me on.");
 }
 
 async function say(text: string) {
@@ -141,7 +141,7 @@ export const panelAway = () => Date.now() - panelSeen > PANEL_AWAY_MS;
 
 export function start(d: Deps) {
   deps = d;
-  d.log(`Whalesong background: started, settings ${prefs ? "loaded" : "not yet known"}`);
+  d.log(`Speak to Me: started, settings ${prefs ? "loaded" : "not yet known"}`);
   timer ??= setInterval(() => void tick(), TICK_MS);
 }
 
@@ -201,7 +201,7 @@ async function tick() {
     if (readingFrom && reading && revs.get(readingFrom.sid) !== readingFrom.rev) {
       readingFrom.rev = revs.get(readingFrom.sid);
       if ((await deps.lastAsked(readingFrom.sid)) > readingFrom.asked) {
-        deps.log("Whalesong background: stopped, the person replied");
+        deps.log("Speak to Me: stopped, the person replied");
         stopReading();
       }
     }
@@ -241,12 +241,12 @@ async function tick() {
     const { conversationId } = await deps.pulse(prefs.wanted);
     // Replies from a chat other than the one on screen say whose they are first.
     const from = conversationId === chat.id ? "" : `From ${botName(chat)}. `;
-    deps.log(`Whalesong background: reading ${reply.id}`);
+    deps.log(`Speak to Me: reading ${reply.id}`);
     const sid = chat.id.slice("chat:".length);
     readingFrom = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
     void read(reply, from);
   } catch (error) {
-    deps.log(`Whalesong background: ${(error as Error).message}`);
+    deps.log(`Speak to Me: ${(error as Error).message}`);
   } finally {
     ticking = false;
   }
@@ -313,7 +313,7 @@ async function read(reply: Reply, from = "") {
     }
     await stream?.end();
   } catch (error) {
-    if (!signal.aborted) deps.log(`Whalesong background: could not read aloud: ${(error as Error).message}`);
+    if (!signal.aborted) deps.log(`Speak to Me: could not read aloud: ${(error as Error).message}`);
   } finally {
     if (reading === controller) reading = undefined;
   }
@@ -379,14 +379,14 @@ async function readWindows(parts: string[], prosody: { voice: string; rate: stri
       if (signal.aborted) return;
     }
   } catch (error) {
-    if (!signal.aborted) deps?.log(`Whalesong background: Windows voice failed: ${(error as Error).message}`);
+    if (!signal.aborted) deps?.log(`Speak to Me: Windows voice failed: ${(error as Error).message}`);
   } finally {
     if (reading === controller) reading = undefined;
   }
 }
 
 async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3") {
-  const file = join(tmpdir(), `whalesong-${process.pid}-${fileNo++ % 4}.${ext}`);
+  const file = join(tmpdir(), `speak-to-me-${process.pid}-${fileNo++ % 4}.${ext}`);
   await writeFile(file, audio);
   const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
   try {

@@ -2,11 +2,11 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "execution": "trusted-worker",
-  "id": "whalesong",
-  "name": "Whalesong",
-  "version": "1.0.0",
-  "description": "Whalesong gives agent replies a play button: hear chat and terminal replies read aloud with natural voices, with code, links and IDs summarised instead of spelled out.",
-  "author": { "name": "Whalesong contributors" },
+  "id": "speak-to-me",
+  "name": "Speak to Me for Orca",
+  "version": "1.1.0",
+  "description": "Hear your agents' replies read aloud as soon as they finish, from every chat, even with the sidebar closed. Offline Windows voices or Edge's online voices. Based on Whalesong.",
+  "author": { "name": "impinethanku, based on Whalesong by Adam Sadler" },
   "license": "MIT",
   "engines": { "orca": ">=1.4.248" },
   "main": "src/worker.ts",
@@ -15,27 +15,27 @@
     "panels": [
       {
         "id": "replies",
-        "title": "Whalesong",
+        "title": "Speak to Me",
         "icon": "play",
         "entry": "panel/index.html"
       }
     ],
     "commands": [
-      { "id": "whalesong.latest", "title": "Whalesong: Read the latest reply (or stop)" },
-      { "id": "whalesong.toggleAutoRead", "title": "Whalesong: Turn reading new replies aloud off or on" }
+      { "id": "speakToMe.latest", "title": "Speak to Me: Read the latest reply (or stop)" },
+      { "id": "speakToMe.toggleAutoRead", "title": "Speak to Me: Turn reading new replies aloud off or on" }
     ],
     "keybindings": [
-      { "command": "whalesong.latest", "key": "Mod+Alt+R" },
-      { "command": "whalesong.toggleAutoRead", "key": "Mod+Alt+M" }
+      { "command": "speakToMe.latest", "key": "Mod+Alt+R" },
+      { "command": "speakToMe.toggleAutoRead", "key": "Mod+Alt+M" }
     ],
     "statusBarItems": [
       {
         "id": "autoread",
-        "text": "Whalesong",
+        "text": "Speak to Me",
         "icon": "play",
         "tone": "accent",
         "tooltip": "Reading new replies aloud. Click to turn off (Ctrl+Alt+M).",
-        "command": "whalesong.toggleAutoRead"
+        "command": "speakToMe.toggleAutoRead"
       }
     ]
   }

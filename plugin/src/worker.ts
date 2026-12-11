@@ -192,8 +192,8 @@ let guarded = false;
 function guard() {
   if (guarded) return;
   guarded = true;
-  process.on("unhandledRejection", (reason) => console.error("Whalesong: unhandled rejection:", reason));
-  process.on("uncaughtException", (error) => console.error("Whalesong: uncaught exception:", error));
+  process.on("unhandledRejection", (reason) => console.error("Speak to Me: unhandled rejection:", reason));
+  process.on("uncaughtException", (error) => console.error("Speak to Me: uncaught exception:", error));
 }
 
 const activate: Activate = (orca) => {
@@ -224,19 +224,19 @@ const activate: Activate = (orca) => {
     synth: (text, prosody) => synthesize(text, prosody as Prosody),
   });
   // The panel owns playback (audio needs its page), so the shortcut only tells it to act.
-  orca.commands.register("whalesong.latest", () => {
+  orca.commands.register("speakToMe.latest", () => {
     // The worker reads aloud, so the shortcut works with the sidebar closed.
     if (bg.readingNow()) return bg.stopReading();
     void bg.readLatest();
   });
-  orca.commands.register("whalesong.toggleAutoRead", () => void bg.toggleMuted());
+  orca.commands.register("speakToMe.toggleAutoRead", () => void bg.toggleMuted());
   // The status bar item shows on/off; having one also keeps this worker running, so replies are read
   // after a restart and Orca does not stop it when idle.
   bg.watchMuted((muted) =>
     void orca.host
       .call("statusBar.update", {
         id: "autoread",
-        text: muted ? "Whalesong off" : "Whalesong",
+        text: muted ? "Speak to Me off" : "Speak to Me",
         icon: muted ? "pause" : "play",
         tone: muted ? "neutral" : "accent",
         tooltip: muted ? "Not reading replies aloud. Click to turn on (Ctrl+Alt+M)." : "Reading new replies aloud. Click to turn off (Ctrl+Alt+M).",

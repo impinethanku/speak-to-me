@@ -1,5 +1,5 @@
 {
-  "name": "whalesong",
+  "name": "speak-to-me",
   "private": true,
   "type": "module",
   "description": "Orca plugin: a play button for every agent reply, chat and terminal, read aloud with natural voices.",

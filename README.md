@@ -1,10 +1,10 @@
-# Whalesong Alert
+# Speak to Me for Orca
 
 I wanted to keep working away from my desk while still hearing what my Orca agents were saying through my headphones. [Whalesong](https://github.com/adamski93/whalesong-for-orca) was a great starting point, so I extended it to support background playback, notifications across multiple chats, and offline speech on Windows.
 
 Based on Whalesong by Adam Sadler.
 
-Whalesong Alert reads your agents' replies aloud in [Orca](https://orca.dev) as soon as they finish. It keeps working with the sidebar closed, covers every chat (not only the one on screen), and can use Windows' built-in voices without an internet connection. You can still open the **Whalesong** panel in the right sidebar to replay any reply, jump between sentences or paste your own text.
+Speak to Me reads your agents' replies aloud in [Orca](https://orca.dev) as soon as they finish. It keeps working with the sidebar closed, covers every chat (not only the one on screen), and can use Windows' built-in voices without an internet connection. You can still open the **Speak to Me** panel in the right sidebar to replay any reply, jump between sentences or paste your own text.
 
 Tested on Windows 11. Other systems are untested.
 
@@ -14,10 +14,10 @@ Tested on Windows 11. Other systems are untested.
 | --- | --- |
 | Stop the reply being read right now | **Ctrl+Alt+R** while it's speaking |
 | Read the latest reply again | **Ctrl+Alt+R** while nothing is speaking |
-| Turn automatic reading off (mute) or back on | **Ctrl+Alt+M**, or click **Whalesong** in Orca's status bar. Turning it off also stops what's playing. Whalesong says "Whalesong off" or "Whalesong on" so you know which. |
-| Turn the plugin off completely | `orca plugin disable local.whalesong` (turn it back on with `orca plugin enable local.whalesong`) |
+| Turn automatic reading off (mute) or back on | **Ctrl+Alt+M**, or click **Speak to Me** in Orca's status bar. Turning it off also stops what's playing. It says "Speak to Me off" or "Speak to Me on" so you know which. |
+| Turn the plugin off completely | `orca plugin disable impinethanku.speak-to-me` (turn it back on with `orca plugin enable impinethanku.speak-to-me`). If you installed from a folder, the id is `local.speak-to-me`. |
 
-The status bar shows **Whalesong** while auto-read is on and **Whalesong off** while it's muted. The switch in the panel, the status bar item and Ctrl+Alt+M are the same setting, and it's remembered after a restart.
+The status bar shows **Speak to Me** while auto-read is on and **Speak to Me off** while it's muted. The switch in the panel, the status bar item and Ctrl+Alt+M are the same setting, and it's remembered after a restart.
 
 On macOS the shortcuts are ⌘⌥R and ⌘⌥M.
 
@@ -34,7 +34,7 @@ On macOS the shortcuts are ⌘⌥R and ⌘⌥M.
 - Ctrl+Alt+R works with the sidebar closed. In the original, the panel had to be open.
 
 **Reads the right reply**
-- A message you send while the agent is still working no longer makes Whalesong read a progress note or an older reply.
+- A message you send while the agent is still working no longer makes it read a progress note or an older reply.
 - A finished reply waits 2.5 seconds and is checked again before it's read, in case the agent picks up again right away.
 - Reading stops as soon as you send a new message in that chat.
 
@@ -63,27 +63,21 @@ You need:
   winget install Gyan.FFmpeg
   ```
 
-  Restart Orca afterwards so it sees the new `ffplay` command. Whalesong also looks in `C:\ffmpeg\bin\ffplay.exe`.
+  Restart Orca afterwards so it sees the new `ffplay` command. Speak to Me also looks in `C:\ffmpeg\bin\ffplay.exe`.
 - An internet connection if you use Edge voices. Windows voices don't need one.
 
 Then:
 
-1. Download this repository (Code → Download ZIP, or `git clone https://github.com/impinethanku/whalesong-alert`).
-2. If you already have the original Whalesong installed, disable it first so the two don't both read your replies.
-3. From the repository folder, run:
-
-   ```sh
-   orca plugin install ./plugin
-   ```
-
-4. Orca shows the Full access request. Review it, then run the approval command it prints, such as `orca plugin install ./plugin --approve <fingerprint>`.
-5. Open **Whalesong** in the right sidebar once. This saves your voice and settings for the background reader. After that you can close the sidebar.
-
-To re-enable a disabled copy, run `orca plugin enable local.whalesong` and follow its approval prompt.
+1. If you have the original Whalesong installed, disable it first so the two don't both read your replies.
+2. Install Speak to Me, either way:
+   - **From Orca's plugin list**: Settings → Plugins, search for "Speak to Me". It's in the community list; if you don't see community plugins, add the marketplace `https://github.com/stablyai/orca-community-plugins.git` (ref `main`) first. Or run `orca plugin install impinethanku.speak-to-me`.
+   - **From this repository**: download it (Code → Download ZIP, or `git clone https://github.com/impinethanku/speak-to-me`) and run `orca plugin install ./plugin` in its folder.
+3. Orca shows the Full access request. Review it, then approve it (on the command line, run the approval command it prints, such as `orca plugin install impinethanku.speak-to-me --approve <fingerprint>`).
+4. Open **Speak to Me** in the right sidebar once. This saves your voice and settings for the background reader. After that you can close the sidebar.
 
 ## Reading replies the way people like to hear them
 
-Agent replies are full of things nobody wants read aloud. By default Whalesong says where to find
+Agent replies are full of things nobody wants read aloud. By default Speak to Me says where to find
 them instead of reading them:
 
 | In the reply | What you hear (default) | Other options |
@@ -136,7 +130,7 @@ The panel is optional. Background reading works without it once you've opened it
 ## How it works
 
 Orca's plugin API doesn't give plugins the conversation text or a way to add buttons to chat
-messages, so Whalesong reads what's already saved on your computer, **read-only**. Orca's data
+messages, so Speak to Me reads what's already saved on your computer, **read-only**. Orca's data
 folder is `%APPDATA%\orca` on Windows and `~/.config/orca` elsewhere (or `ORCA_USER_DATA` if set).
 
 - **Which chat is on screen**: Orca's saved window layout (`profiles/<profile>/profile-state.db`
@@ -165,8 +159,8 @@ the panel shows an error and the Paste tab still works.
   right after.
 - Conversations are only read, never changed.
 - Stored on your computer: your settings and the last pasted text (in the panel's own storage), and
-  in your temp folder, `whalesong-prefs.json` (voice, speed and what gets read, for the background
-  reader) and `whalesong-muted.json` (present while auto-read is off). No reply text is kept.
+  in your temp folder, `speak-to-me-prefs.json` (voice, speed and what gets read, for the background
+  reader) and `speak-to-me-muted.json` (present while auto-read is off). No reply text is kept.
 - The Edge speech service is the one Edge's built-in Read Aloud uses. It is free and needs no account,
   but it is not an official public API, so Microsoft can change or limit it at any time.
 
@@ -183,9 +177,9 @@ shortcuts and a status bar item, and asks for no other Orca capabilities.
 under Voice → Source. Edge voices need the internet; they send the text to Microsoft and use an
 unofficial endpoint that may change or stop working.
 
-**Nothing is read aloud.** Check that the status bar says **Whalesong** (not "Whalesong off"), that
+**Nothing is read aloud.** Check that the status bar says **Speak to Me** (not "Speak to Me off"), that
 `ffplay -version` works in a terminal (restart Orca after installing FFmpeg), and that you opened the
-panel once after installing. `orca plugin logs local.whalesong` shows what the reader is doing.
+panel once after installing. `orca plugin logs impinethanku.speak-to-me` (or `local.speak-to-me`) shows what the reader is doing.
 
 **Why is a terminal conversation missing?** Terminal discovery supports saved Claude Code and Codex
 transcripts. Use Paste for other agents or when local conversation discovery fails.

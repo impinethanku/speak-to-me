@@ -56,7 +56,7 @@ const sapiVolume = (volume: string) => Math.max(0, Math.min(100, Math.round(100 
 let n = 0;
 /** Speaks `text` into a WAV file and returns its bytes. */
 export async function windowsSynthesize(text: string, prosody: { voice: string; rate: string; volume: string }): Promise<Buffer> {
-  const base = join(tmpdir(), `whalesong-win-${process.pid}-${n++}`);
+  const base = join(tmpdir(), `speak-to-me-win-${process.pid}-${n++}`);
   const textFile = `${base}.txt`;
   const wavFile = `${base}.wav`;
   await writeFile(textFile, text, "utf8");

@@ -154,7 +154,7 @@ let state: "idle" | "loading" | "playing" | "paused" = "idle";
 let following = false;
 
 const wordHighlight = "Highlight" in window && CSS.highlights ? new Highlight() : undefined;
-if (wordHighlight) CSS.highlights.set("whalesong-word", wordHighlight);
+if (wordHighlight) CSS.highlights.set("speak-word", wordHighlight);
 
 function cancel(from?: number) {
   for (const [key, { index: i, controller }] of inflight) {
@@ -348,7 +348,7 @@ function finish() {
 function stop() {
   if (state === "idle") return;
   finish();
-  setStatus("Whalesong ready");
+  setStatus("Ready");
   ui.progress.style.width = "0%";
 }
 
@@ -582,16 +582,6 @@ async function refreshReplies() {
 function autoRead(fresh: Reply[]) {
   // The worker reads new replies aloud (it keeps going with the sidebar closed); here they only count as heard.
   for (const r of fresh) if (r.ready ?? r.done) settled.add(r.id);
-  return;
-  // While something plays, keep new replies for later: every pulse checks again.
-  if (state === "playing" || state === "loading") return;
-  const arrived = fresh.filter((r) => (r.ready ?? r.done) && !settled.has(r.id));
-  for (const r of arrived) settled.add(r.id);
-  const newest = arrived.at(-1);
-  if (!newest || !settings.autoRead || state === "playing" || state === "loading") return;
-  // Orca usually lets a panel start sound without a click; if not, the status says what to do.
-  playReply(newest.id);
-  if (context.state !== "running") setStatus("New reply. Press play to hear it (sound needs one click first).");
 }
 
 async function listConversations(force = false) {
@@ -686,7 +676,7 @@ ui.clear.addEventListener("click", () => {
   ui.input.value = "";
   save("text", "");
   showEditor();
-  setStatus("Whalesong ready");
+  setStatus("Ready");
 });
 ui.input.value = load("text", "");
 ui.input.addEventListener("input", () => save("text", ui.input.value));
@@ -926,7 +916,7 @@ function hear(delay = 350, voice = settings.voice) {
       const source = (sample = context.createBufferSource());
       source.buffer = clip.buffer;
       source.connect(context.destination);
-      source.onended = () => sample === source && state === "idle" && setStatus("Whalesong ready");
+      source.onended = () => sample === source && state === "idle" && setStatus("Ready");
       source.start(0, 0, clip.length);
     } catch (error) {
       if (!controller.signal.aborted) setStatus(`Could not play the sample: ${errorText(error)}`, true);

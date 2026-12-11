@@ -512,7 +512,7 @@ textarea {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-::highlight(whalesong-word) {
+::highlight(speak-word) {
   background-color: var(--accent);
   color: var(--accent-fg);
 }
