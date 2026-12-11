@@ -982,3 +982,26 @@ kbd {
 .voicebar input[type="range"]:disabled {
   opacity: 0.4;
 }
+
+/* .toggle (declared later) zeroed the side padding, so the label and switch touched the box edge. */
+.toggle.autoread {
+  padding: 10px 12px;
+}
+
+/* <details> does not lay its content out as flex, so the fields get their own column with the group's spacing. */
+.voicebody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+/* With no favourites yet the empty list only added a second gap above the hint. */
+#favourites:empty {
+  display: none;
+}
+
+/* The hint is a <p>: drop its default margins so it sits under its heading like the other fields. */
+.voicebody p.help {
+  margin: 0;
+}

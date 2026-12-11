@@ -30,6 +30,7 @@
       <label class="toggle autoread"><span>Read new replies aloud</span><input id="autoRead" type="checkbox" role="switch" /></label>
       <details class="group voicebar" open>
         <summary><h2>Voice</h2></summary>
+        <div class="voicebody">
         <label class="field">
           <span class="field-head">Source</span>
           <span class="select">
@@ -69,6 +70,7 @@
           <div class="field-head"><label for="volume">Volume</label><output id="volume-out" for="volume"></output></div>
           <input id="volume" type="range" min="-50" max="50" step="5" />
         </div>
+      </div>
       </details>
       <div id="replies" class="replies" aria-live="polite"></div>
       <p id="empty" class="empty" hidden></p>
