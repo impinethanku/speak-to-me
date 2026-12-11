@@ -161,7 +161,12 @@ let chats: Chat[] = [];
 let chatsAt = 0;
 const CHATS_MS = 5_000;
 /** Replies waiting to be read, oldest first; one per chat (a newer one replaces it). */
-const queue: { reply: Reply; chat: Chat }[] = [];
+const queue: { reply: Reply; chat: Chat; at: number }[] = [];
+/**
+ * A reply that looks finished waits this long, then is checked again before it is read: an agent can be
+ * woken straight back up (a hook, a queued message) and carry on, and then this was not its last word.
+ */
+const SETTLE_MS = 2_500;
 const botNames = new Map<string, string>();
 
 /** The bot a chat belongs to, from bot.json in its home folder (Orca bots live in ~/.orca/bots/<folder>). */
@@ -205,13 +210,23 @@ async function tick() {
         if (first || r.fromAgent) continue;
         const at = queue.findIndex((q) => q.chat.id === chat.id);
         if (at >= 0) queue.splice(at, 1);
-        queue.push({ reply: r, chat });
+        queue.push({ reply: r, chat, at: Date.now() });
       }
     }
     if (reading || !queue.length) return;
     // One on/off switch: the shortcut, the status bar item and the panel's switch all set `muted`.
     if (muted) return void (queue.length = 0);
-    const { reply, chat } = queue.shift()!;
+    if (Date.now() - queue[0].at < SETTLE_MS) return;
+    const { reply: queued, chat } = queue.shift()!;
+    const now = (await deps.chatReplies(chat.id.slice("chat:".length), chat.epoch)).find((r) => r.id === queued.id);
+    if (!now || !isReady(now)) {
+      // The agent carried on: forget it for now, it comes back when it is ready again.
+      settled.delete(queued.id);
+      pending.add(chat.id);
+      return;
+    }
+    if (now.answer !== queued.answer) return void queue.unshift({ reply: now, chat, at: Date.now() });
+    const reply = now;
     const { conversationId } = await deps.pulse(prefs.wanted);
     // Replies from a chat other than the one on screen say whose they are first.
     const from = conversationId === chat.id ? "" : `From ${botName(chat)}. `;
