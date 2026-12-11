@@ -147,6 +147,18 @@ export async function replies(sessionId: string, epoch: string, limit = 30): Pro
     .filter((r) => !isSilent(r.answer));
 }
 
+/** When the person last wrote in a chat (agent mail excluded), in ms; 0 if never. */
+export async function lastAsked(sessionId: string): Promise<number> {
+  const [row] = await query(
+    chatDb(),
+    `SELECT MAX(json_extract(payload_json, '$.observedAt')) AS at FROM journal_items
+      WHERE session_id = ? AND hidden = 0 AND kind = 'message' AND message_role = 'user'
+        AND json_extract(payload_json, '$.body.from') IS NULL`,
+    [sessionId],
+  );
+  return Number(row?.at) || 0;
+}
+
 /** Every chat's revision in one lookup: session id -> "epoch:last_sequence". */
 export async function revisions(): Promise<Map<string, string>> {
   const rows = await query(chatDb(), `SELECT session_id, epoch, last_sequence FROM journal_chat_state`);

@@ -12,6 +12,7 @@ What this fork changes:
 - Speech starts within a couple of seconds instead of about ten: it checks for new replies every second and sends the first sentence on its own.
 - Short pauses between paragraphs: speech is made a few sentences at a time, three pieces at once, and streamed into one player.
 - **Ctrl+Alt+M** or the Whalesong item in the status bar turns auto-read off and on. **Ctrl+Alt+R** reads the latest reply, or stops it.
+- Stops reading a reply as soon as you send a new message in that chat.
 - Starts at 1.25x speed.
 - Voice, speed, pitch and volume are on the main tab, not behind the settings button.
 - Windows' built-in voices (offline, no internet needed) can be picked instead of Edge's online voices. They don't support pitch or word highlighting.

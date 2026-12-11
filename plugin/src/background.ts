@@ -30,6 +30,7 @@ type Deps = {
   chats: () => Promise<{ id: string; epoch: string; title: string; home?: string }[]>;
   revisions: () => Promise<Map<string, string>>;
   chatReplies: (sessionId: string, epoch: string) => Promise<Reply[]>;
+  lastAsked: (sessionId: string) => Promise<number>;
   pulse: (wanted: string) => Promise<{ conversationId: string | null; fingerprint: string }>;
   replies: (conversationId: string) => Promise<Reply[]>;
   speak: (input: unknown, signal?: AbortSignal) => Promise<{ audio: string; boundaries: { offset: number; duration: number }[] }>;
@@ -167,6 +168,8 @@ const queue: { reply: Reply; chat: Chat; at: number }[] = [];
  * woken straight back up (a hook, a queued message) and carry on, and then this was not its last word.
  */
 const SETTLE_MS = 2_500;
+/** The chat whose reply is playing, to stop when the person writes there again. */
+let readingFrom: { sid: string; rev: string | undefined; asked: number } | undefined;
 const botNames = new Map<string, string>();
 
 /** The bot a chat belongs to, from bot.json in its home folder (Orca bots live in ~/.orca/bots/<folder>). */
@@ -194,6 +197,14 @@ async function tick() {
       chatsAt = Date.now();
     }
     const revs = await deps.revisions();
+    // The person wrote again in the chat being read: the reply is old news, stop reading it.
+    if (readingFrom && reading && revs.get(readingFrom.sid) !== readingFrom.rev) {
+      readingFrom.rev = revs.get(readingFrom.sid);
+      if ((await deps.lastAsked(readingFrom.sid)) > readingFrom.asked) {
+        deps.log("Whalesong background: stopped, the person replied");
+        stopReading();
+      }
+    }
     for (const chat of chats) {
       const sid = chat.id.slice("chat:".length);
       const rev = revs.get(sid) ?? "";
@@ -231,6 +242,8 @@ async function tick() {
     // Replies from a chat other than the one on screen say whose they are first.
     const from = conversationId === chat.id ? "" : `From ${botName(chat)}. `;
     deps.log(`Whalesong background: reading ${reply.id}`);
+    const sid = chat.id.slice("chat:".length);
+    readingFrom = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
     void read(reply, from);
   } catch (error) {
     deps.log(`Whalesong background: ${(error as Error).message}`);

@@ -216,6 +216,7 @@ const activate: Activate = (orca) => {
     chats: () => chat.conversations(),
     revisions: () => chat.revisions(),
     chatReplies: (sessionId, epoch) => chat.replies(sessionId, epoch),
+    lastAsked: (sessionId) => chat.lastAsked(sessionId),
     pulse: (wanted) => pulse({ conversationId: wanted }),
     replies: (conversationId) => replies({ conversationId }),
     speak,
