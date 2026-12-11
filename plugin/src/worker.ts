@@ -206,10 +206,11 @@ const activate: Activate = (orca) => {
     return { ...(await list(force)), engine: await engine() };
   });
   orca.panels.handle("replies", (input) => replies(input));
-  orca.panels.handle("pulse", (input) => {
+  orca.panels.handle("setMuted", (input) => bg.setMuted(Boolean((input as { muted?: boolean } | undefined)?.muted)));
+  orca.panels.handle("pulse", async (input) => {
     const { visible = true, prefs } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs };
     bg.panelPulse(visible, prefs);
-    return pulse(input);
+    return { ...(await pulse(input)), muted: bg.isMuted() };
   });
   bg.start({
     chats: () => chat.conversations(),

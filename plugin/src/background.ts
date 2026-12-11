@@ -93,9 +93,14 @@ export function watchMuted(show: (muted: boolean) => void) {
   show(muted);
 }
 
-/** Turns reading new replies aloud off or on (the shortcut); says which, briefly. */
+/** Turns reading new replies aloud off or on (the shortcut and status bar); says which, briefly. */
 export async function toggleMuted() {
-  muted = !muted;
+  await setMuted(!muted, true);
+}
+
+export async function setMuted(next: boolean, announce = false) {
+  if (next === muted) return;
+  muted = next;
   try {
     if (muted) writeFileSync(MUTE_FILE, "true");
     else await unlink(MUTE_FILE);
@@ -105,7 +110,7 @@ export async function toggleMuted() {
   stopReading();
   onMuted?.(muted);
   deps?.log(`Whalesong background: auto-read ${muted ? "off" : "on"}`);
-  await say(muted ? "Whalesong off." : "Whalesong on.");
+  if (announce) await say(muted ? "Whalesong off." : "Whalesong on.");
 }
 
 async function say(text: string) {
@@ -204,7 +209,8 @@ async function tick() {
       }
     }
     if (reading || !queue.length) return;
-    if (!prefs.autoRead || muted) return void (queue.length = 0);
+    // One on/off switch: the shortcut, the status bar item and the panel's switch all set `muted`.
+    if (muted) return void (queue.length = 0);
     const { reply, chat } = queue.shift()!;
     const { conversationId } = await deps.pulse(prefs.wanted);
     // Replies from a chat other than the one on screen say whose they are first.

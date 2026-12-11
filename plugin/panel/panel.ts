@@ -613,7 +613,7 @@ async function pulse() {
   pulsing = true;
   try {
     const wanted = settings.mode === "current" ? "current" : settings.picked || ui.conversation.value || "current";
-    const { conversationId, fingerprint, how } = await request<{ conversationId: string | null; fingerprint: string; how: string }>("pulse", {
+    const { conversationId, fingerprint, how, muted } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean }>("pulse", {
       conversationId: wanted,
       // The worker reads aloud by itself while no panel is on screen, with these settings.
       visible: !document.hidden,
@@ -628,6 +628,7 @@ async function pulse() {
         volume: signed(settings.volume, "%"),
       },
     });
+    if (typeof muted === "boolean") $<HTMLInputElement>("autoRead").checked = !muted;
     if (how !== shownHow) {
       shownHow = how;
       renderConversations();
@@ -803,7 +804,8 @@ const WIN = "win:";
 const isWin = (shortName: string) => shortName.startsWith(WIN);
 const nameOf = (v: { ShortName: string; Locale: string }) =>
   isWin(v.ShortName) ? v.ShortName.slice(WIN.length).replace(/^Microsoft /, "").replace(/ Desktop$/, "") : voiceName(v.ShortName, v.Locale);
-const SWITCHES = ["autoRead", "pasteRead", "wordHighlight"] as const;
+// "Read new replies aloud" is the worker's on/off switch (shared with Ctrl+Alt+M and the status bar item), handled on its own.
+const SWITCHES = ["pasteRead", "wordHighlight"] as const;
 const RULE_SELECTS = ["code", "links", "paths", "ids", "tables"] as const;
 
 function paint(key: Slider, value: number) {
@@ -877,6 +879,9 @@ for (const key of Object.keys(sliders) as Slider[]) {
     hear();
   });
 }
+$<HTMLInputElement>("autoRead").addEventListener("change", (e) => {
+  request("setMuted", { muted: !(e.target as HTMLInputElement).checked }).catch((error) => setStatus(errorText(error), true));
+});
 for (const key of SWITCHES) $<HTMLInputElement>(key).addEventListener("change", (e) => setSettings({ [key]: (e.target as HTMLInputElement).checked }));
 for (const key of RULE_SELECTS) {
   $<HTMLSelectElement>(`rule-${key}`).addEventListener("change", (e) =>
