@@ -13,10 +13,10 @@ import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
 
 /** Sentences synthesized ahead of the one playing, one request at a time (the service throttles bursts). */
-const PREFETCH = 2;
+const PREFETCH = 6;
 const CACHE_SIZE = 40;
 /** Pause after a sentence's last word. Clips end with ~1 s of silence, so their own end is not used. */
-const SENTENCE_GAP = 0.35;
+const SENTENCE_GAP = 0.2;
 const REQUEST_TIMEOUT_MS = 60_000;
 const VOICES_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** How often the panel asks whether the followed conversation changed. One indexed lookup each. */
@@ -33,7 +33,7 @@ const defaults = {
   /** Percent relative to normal loudness. */
   volume: 0,
   wordHighlight: true,
-  autoRead: false,
+  autoRead: true,
   pasteRead: true,
   include: "answer" as "answer" | "full",
   rules: { ...defaultRules } as SpeechRules,
@@ -98,6 +98,16 @@ let settings: Settings = { ...defaults, ...stored, rules: { ...defaultRules, ...
 if (!settings.tuning[settings.voice]) {
   const { rate, pitch, volume } = settings;
   if (rate || pitch || volume) settings.tuning[settings.voice] = { rate, pitch, volume };
+}
+
+// One time: start at 1.25x speed (the Speed setting still changes it).
+if (!load("speedPatched", false)) {
+  if (!settings.rate && !settings.tuning[settings.voice]) {
+    settings.rate = 25;
+    settings.tuning[settings.voice] = { rate: 25, pitch: settings.pitch, volume: settings.volume };
+    save("settings", settings);
+  }
+  save("speedPatched", true);
 }
 
 const tuningFor = (voice: string): Tuning => ({ ...NEUTRAL, ...(settings.tuning[voice] ?? {}) });
@@ -311,7 +321,8 @@ async function play(i: number) {
     const ready = await clip(i);
     if (mine !== generation) return;
     current = ready;
-    offset = 0;
+    // Skip the clip's lead-in silence.
+    offset = Math.max(0, (ready.words[0]?.start ?? 0) - 0.03);
     sound();
     prefetch(i, mine);
   } catch (error) {
@@ -563,13 +574,18 @@ async function refreshReplies() {
   const first = !replies.length || replies[0]?.conversationId !== shownConversation;
   replies = fresh;
   // On opening a conversation everything already finished counts as heard.
-  if (first) for (const r of fresh) if (r.done) settled.add(r.id);
+  if (first) for (const r of fresh) if (r.done || r.ready) settled.add(r.id);
   renderReplies();
   if (!first) autoRead(fresh);
 }
 
 function autoRead(fresh: Reply[]) {
-  const arrived = fresh.filter((r) => r.done && !settled.has(r.id));
+  // The worker reads new replies aloud (it keeps going with the sidebar closed); here they only count as heard.
+  for (const r of fresh) if (r.ready ?? r.done) settled.add(r.id);
+  return;
+  // While something plays, keep new replies for later: every pulse checks again.
+  if (state === "playing" || state === "loading") return;
+  const arrived = fresh.filter((r) => (r.ready ?? r.done) && !settled.has(r.id));
   for (const r of arrived) settled.add(r.id);
   const newest = arrived.at(-1);
   if (!newest || !settings.autoRead || state === "playing" || state === "loading") return;
@@ -592,12 +608,25 @@ async function listConversations(force = false) {
 
 let pulsing = false;
 async function pulse() {
-  if (pulsing || document.hidden) return;
+  // Keeps checking while the panel is hidden behind another tab, so replies are still read aloud.
+  if (pulsing) return;
   pulsing = true;
   try {
     const wanted = settings.mode === "current" ? "current" : settings.picked || ui.conversation.value || "current";
     const { conversationId, fingerprint, how } = await request<{ conversationId: string | null; fingerprint: string; how: string }>("pulse", {
       conversationId: wanted,
+      // The worker reads aloud by itself while no panel is on screen, with these settings.
+      visible: !document.hidden,
+      prefs: {
+        autoRead: settings.autoRead,
+        wanted,
+        include: settings.include,
+        rules: settings.rules,
+        voice: settings.voice,
+        rate: signed(settings.rate, "%"),
+        pitch: signed(settings.pitch, "Hz"),
+        volume: signed(settings.volume, "%"),
+      },
     });
     if (how !== shownHow) {
       shownHow = how;
@@ -614,7 +643,7 @@ async function pulse() {
     if (fingerprint !== shownFingerprint) {
       shownFingerprint = fingerprint;
       await refreshReplies();
-    }
+    } else if (replies.length) autoRead(replies);
   } catch (error) {
     setStatus(errorText(error), true);
   } finally {

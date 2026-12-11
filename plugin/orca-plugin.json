@@ -21,10 +21,22 @@
       }
     ],
     "commands": [
-      { "id": "whalesong.latest", "title": "Whalesong: Read the latest reply (or stop)" }
+      { "id": "whalesong.latest", "title": "Whalesong: Read the latest reply (or stop)" },
+      { "id": "whalesong.toggleAutoRead", "title": "Whalesong: Turn reading new replies aloud off or on" }
     ],
     "keybindings": [
-      { "command": "whalesong.latest", "key": "Mod+Alt+R" }
+      { "command": "whalesong.latest", "key": "Mod+Alt+R" },
+      { "command": "whalesong.toggleAutoRead", "key": "Mod+Alt+M" }
+    ],
+    "statusBarItems": [
+      {
+        "id": "autoread",
+        "text": "Whalesong",
+        "icon": "play",
+        "tone": "accent",
+        "tooltip": "Reading new replies aloud. Click to turn off (Ctrl+Alt+M).",
+        "command": "whalesong.toggleAutoRead"
+      }
     ]
   }
 }

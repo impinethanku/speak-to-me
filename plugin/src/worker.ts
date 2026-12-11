@@ -16,6 +16,7 @@ import * as terminal from "./sources/transcripts.ts";
 import type { Conversation, Reply } from "./replies.ts";
 import { engine } from "./sqlite.ts";
 import { focus } from "./sources/focus.ts";
+import * as bg from "./background.ts";
 
 // ---------- speech ----------
 
@@ -199,12 +200,42 @@ const activate: Activate = (orca) => {
     return { ...(await list(force)), engine: await engine() };
   });
   orca.panels.handle("replies", (input) => replies(input));
-  orca.panels.handle("pulse", (input) => pulse(input));
+  orca.panels.handle("pulse", (input) => {
+    const { visible = true, prefs } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs };
+    bg.panelPulse(visible, prefs);
+    return pulse(input);
+  });
+  bg.start({
+    chats: () => chat.conversations(),
+    revisions: () => chat.revisions(),
+    chatReplies: (sessionId, epoch) => chat.replies(sessionId, epoch),
+    pulse: (wanted) => pulse({ conversationId: wanted }),
+    replies: (conversationId) => replies({ conversationId }),
+    speak,
+    log: (message) => orca.log(message),
+    synth: (text, prosody) => synthesize(text, prosody as Prosody),
+  });
   // The panel owns playback (audio needs its page), so the shortcut only tells it to act.
   orca.commands.register("whalesong.latest", () => {
-    orca.panels.post("latest", {});
+    // The worker reads aloud, so the shortcut works with the sidebar closed.
+    if (bg.readingNow()) return bg.stopReading();
+    void bg.readLatest();
   });
+  orca.commands.register("whalesong.toggleAutoRead", () => void bg.toggleMuted());
+  // The status bar item shows on/off; having one also keeps this worker running, so replies are read
+  // after a restart and Orca does not stop it when idle.
+  bg.watchMuted((muted) =>
+    void orca.host
+      .call("statusBar.update", {
+        id: "autoread",
+        text: muted ? "Whalesong off" : "Whalesong",
+        icon: muted ? "pause" : "play",
+        tone: muted ? "neutral" : "accent",
+        tooltip: muted ? "Not reading replies aloud. Click to turn on (Ctrl+Alt+M)." : "Reading new replies aloud. Click to turn off (Ctrl+Alt+M).",
+      })
+      .catch(() => {}),
+  );
 };
 
 export default activate;
-export const deactivate = close;
+export const deactivate = () => (bg.stop(), close());

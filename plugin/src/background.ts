@@ -1,0 +1,354 @@
+/**
+ * Reads new replies aloud when the panel cannot: Orca stops a panel's page (and its sound) when
+ * another sidebar tab is in front. The panel reports every pulse whether it is visible and which
+ * settings it uses; when no visible panel has reported for a few seconds, the worker takes over,
+ * makes the speech itself and plays it with ffplay, without a window.
+ */
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Reply } from "./replies.ts";
+import { speakable, type SpeechRules } from "./speech.ts";
+import { splitSentences } from "./text.ts";
+
+export type Prefs = {
+  autoRead: boolean;
+  /** "current", or the id of the conversation picked in the panel. */
+  wanted: string;
+  include: "answer" | "full";
+  rules: SpeechRules;
+  voice: string;
+  rate: string;
+  pitch: string;
+  volume: string;
+};
+
+type Deps = {
+  chats: () => Promise<{ id: string; epoch: string; title: string; home?: string }[]>;
+  revisions: () => Promise<Map<string, string>>;
+  chatReplies: (sessionId: string, epoch: string) => Promise<Reply[]>;
+  pulse: (wanted: string) => Promise<{ conversationId: string | null; fingerprint: string }>;
+  replies: (conversationId: string) => Promise<Reply[]>;
+  speak: (input: unknown, signal?: AbortSignal) => Promise<{ audio: string; boundaries: { offset: number; duration: number }[] }>;
+  log: (message: string) => void;
+  /** Speech without the panel's one-at-a-time queue, so pieces can be made side by side. */
+  synth: (text: string, prosody: { voice: string; rate: string; pitch: string; volume: string }) => Promise<{ audio: Uint8Array; boundaries: { offset: number; duration: number }[] }>;
+};
+
+const TICK_MS = 1_000;
+/** The panel pulses every 2.5 s while it runs; this long without a visible one means it is gone. */
+const PANEL_AWAY_MS = 7_000;
+/** Sentences are joined into pieces up to this long: fewer requests, so fewer waits between them. */
+const PIECE = 220;
+/** The first piece is one short sentence, so speech starts as soon as possible. */
+const FIRST_PIECE = 120;
+/** The service makes speech about as fast as it plays, so this many pieces are made at once, ahead of the player. */
+const AHEAD = 3;
+/** Pause kept after a piece's last word. Clips end with about a second of silence. */
+const TAIL = 0.2;
+const HNS = 1e7;
+const PREFS_FILE = join(tmpdir(), "whalesong-prefs.json");
+const FFPLAY = ["ffplay", "C:\\ffmpeg\\bin\\ffplay.exe"];
+
+let deps: Deps | undefined;
+let prefs: Prefs | undefined = (() => {
+  try {
+    return existsSync(PREFS_FILE) ? (JSON.parse(readFileSync(PREFS_FILE, "utf8")) as Prefs) : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const MUTE_FILE = join(tmpdir(), "whalesong-muted.json");
+let muted = existsSync(MUTE_FILE);
+let panelSeen = 0;
+let ticking = false;
+const settled = new Set<string>();
+let reading: AbortController | undefined;
+let player: ChildProcess | undefined;
+let timer: ReturnType<typeof setInterval> | undefined;
+
+/** Called on every panel pulse. */
+export function panelPulse(visible: boolean, next: Prefs | undefined) {
+  if (visible) panelSeen = Date.now();
+  if (next && JSON.stringify(next) !== JSON.stringify(prefs)) {
+    prefs = next;
+    try {
+      writeFileSync(PREFS_FILE, JSON.stringify(prefs));
+    } catch {
+      // only matters after a restart
+    }
+  }
+}
+
+export const readingNow = () => reading !== undefined;
+export const isMuted = () => muted;
+
+let onMuted: ((muted: boolean) => void) | undefined;
+/** The worker shows on/off in Orca's status bar. */
+export function watchMuted(show: (muted: boolean) => void) {
+  onMuted = show;
+  show(muted);
+}
+
+/** Turns reading new replies aloud off or on (the shortcut); says which, briefly. */
+export async function toggleMuted() {
+  muted = !muted;
+  try {
+    if (muted) writeFileSync(MUTE_FILE, "true");
+    else await unlink(MUTE_FILE);
+  } catch {
+    // only matters after a restart
+  }
+  stopReading();
+  onMuted?.(muted);
+  deps?.log(`Whalesong background: auto-read ${muted ? "off" : "on"}`);
+  await say(muted ? "Whalesong off." : "Whalesong on.");
+}
+
+async function say(text: string) {
+  if (!deps || !prefs) return;
+  const controller = new AbortController();
+  reading = controller;
+  try {
+    const { voice, rate, pitch, volume } = prefs;
+    const clip = await deps.speak({ text, voice, rate, pitch, volume }, controller.signal);
+    const last = clip.boundaries.at(-1);
+    await play(Buffer.from(clip.audio, "base64"), last ? (last.offset + last.duration) / HNS + TAIL : undefined, controller.signal);
+  } catch {
+    // the spoken note is only a courtesy
+  } finally {
+    if (reading === controller) reading = undefined;
+  }
+}
+
+export function stopReading() {
+  reading?.abort();
+  reading = undefined;
+  player?.kill();
+  player = undefined;
+}
+
+export const panelAway = () => Date.now() - panelSeen > PANEL_AWAY_MS;
+
+export function start(d: Deps) {
+  deps = d;
+  d.log(`Whalesong background: started, settings ${prefs ? "loaded" : "not yet known"}`);
+  timer ??= setInterval(() => void tick(), TICK_MS);
+}
+
+export function stop() {
+  if (timer) clearInterval(timer);
+  timer = undefined;
+  stopReading();
+}
+
+const isReady = (r: Reply) => r.ready ?? r.done;
+
+type Chat = { id: string; epoch: string; title: string; home?: string };
+/** Chat id -> its revision when last read; chats not seen yet only count what they have as heard. */
+const seen = new Map<string, string>();
+/** Chats whose newest reply is not ready yet: looked at every tick until it is. */
+const pending = new Set<string>();
+let chats: Chat[] = [];
+let chatsAt = 0;
+const CHATS_MS = 5_000;
+/** Replies waiting to be read, oldest first; one per chat (a newer one replaces it). */
+const queue: { reply: Reply; chat: Chat }[] = [];
+const botNames = new Map<string, string>();
+
+/** The bot a chat belongs to, from bot.json in its home folder (Orca bots live in ~/.orca/bots/<folder>). */
+function botName(chat: Chat): string {
+  const home = chat.home ?? "";
+  if (!botNames.has(home)) {
+    let name = "";
+    try {
+      name = (JSON.parse(readFileSync(join(home, "bot.json"), "utf8")) as { name?: string }).name ?? "";
+    } catch {
+      // not a bot's folder
+    }
+    botNames.set(home, name);
+  }
+  return botNames.get(home) || chat.title;
+}
+
+async function tick() {
+  if (ticking || !deps || !prefs) return;
+  ticking = true;
+  try {
+    if (Date.now() - chatsAt > CHATS_MS) {
+      // "Look around" runs write suggestions, not replies to the person.
+      chats = (await deps.chats()).filter((c) => c.title !== "Look around");
+      chatsAt = Date.now();
+    }
+    const revs = await deps.revisions();
+    for (const chat of chats) {
+      const sid = chat.id.slice("chat:".length);
+      const rev = revs.get(sid) ?? "";
+      const first = !seen.has(chat.id);
+      if (!first && seen.get(chat.id) === rev && !pending.has(chat.id)) continue;
+      seen.set(chat.id, rev);
+      const list = await deps.chatReplies(sid, chat.epoch);
+      if (list.length && !isReady(list.at(-1)!)) pending.add(chat.id);
+      else pending.delete(chat.id);
+      for (const r of list) {
+        if (!isReady(r) || settled.has(r.id)) continue;
+        settled.add(r.id);
+        // Only replies to the person: a bot answering another agent's mail is not read out.
+        if (first || r.fromAgent) continue;
+        const at = queue.findIndex((q) => q.chat.id === chat.id);
+        if (at >= 0) queue.splice(at, 1);
+        queue.push({ reply: r, chat });
+      }
+    }
+    if (reading || !queue.length) return;
+    if (!prefs.autoRead || muted) return void (queue.length = 0);
+    const { reply, chat } = queue.shift()!;
+    const { conversationId } = await deps.pulse(prefs.wanted);
+    // Replies from a chat other than the one on screen say whose they are first.
+    const from = conversationId === chat.id ? "" : `From ${botName(chat)}. `;
+    deps.log(`Whalesong background: reading ${reply.id}`);
+    void read(reply, from);
+  } catch (error) {
+    deps.log(`Whalesong background: ${(error as Error).message}`);
+  } finally {
+    ticking = false;
+  }
+}
+
+/** Reads the newest reply now (the shortcut, when no panel is on screen). */
+export async function readLatest() {
+  if (!deps || !prefs) return;
+  const { conversationId } = await deps.pulse(prefs.wanted);
+  if (!conversationId) return;
+  const all = await deps.replies(conversationId);
+  const latest = all.findLast(isReady) ?? all.at(-1);
+  if (latest) void read(latest);
+}
+
+function pieces(text: string): string[] {
+  const out: string[] = [];
+  let piece = "";
+  for (const { text: sentence } of splitSentences(text)) {
+    const s = /[.!?:;]$/.test(sentence) ? sentence : `${sentence}.`;
+    const limit = out.length ? PIECE : FIRST_PIECE;
+    if (piece && piece.length + s.length + 1 > limit) (out.push(piece), (piece = ""));
+    piece = piece ? `${piece} ${s}` : s;
+  }
+  if (piece) out.push(piece);
+  return out;
+}
+
+async function read(reply: Reply, from = "") {
+  if (!deps || !prefs) return;
+  stopReading();
+  const controller = new AbortController();
+  reading = controller;
+  const { signal } = controller;
+  const { voice, rate, pitch, volume } = prefs;
+  const text = from + speakable(prefs.include === "full" ? reply.full : reply.answer, prefs.rules);
+  const parts = pieces(text);
+  const prosody = { voice, rate, pitch, volume };
+  const make = async (t: string) => {
+    try {
+      return await deps!.synth(t, prosody);
+    } catch {
+      if (signal.aborted) throw new Error("cancelled");
+      return deps!.synth(t, prosody); // one retry
+    }
+  };
+  const made: Promise<Awaited<ReturnType<typeof make>>>[] = [];
+  const ensure = (upTo: number) => {
+    for (let k = made.length; k <= upTo && k < parts.length; k++) {
+      made.push(make(parts[k]));
+      made[k].catch(() => {});
+    }
+  };
+  let stream: ReturnType<typeof openStream> | undefined;
+  try {
+    for (let i = 0; i < parts.length; i++) {
+      ensure(i + AHEAD - 1);
+      const clip = await made[i];
+      if (signal.aborted) return;
+      stream ??= openStream(signal);
+      // One player for the whole reply: pieces stream into it, so no player starts between them.
+      stream.write(trimmed(clip));
+    }
+    await stream?.end();
+  } catch (error) {
+    if (!signal.aborted) deps.log(`Whalesong background: could not read aloud: ${(error as Error).message}`);
+  } finally {
+    if (reading === controller) reading = undefined;
+  }
+}
+
+/** Edge sends constant-bitrate MP3 (24 kHz, 48 kbit/s) ending in about a second of silence; cut it at whole frames. */
+const FRAME_BYTES = 144;
+const FRAME_SECONDS = 0.024;
+function trimmed(clip: { audio: Uint8Array; boundaries: { offset: number; duration: number }[] }): Buffer {
+  const audio = Buffer.from(clip.audio);
+  const last = clip.boundaries.at(-1);
+  const sync = audio.length > 2 && audio[0] === 0xff && (audio[1] & 0xe0) === 0xe0;
+  if (!last || !sync) return audio;
+  const frames = Math.ceil(((last.offset + last.duration) / HNS + TAIL) / FRAME_SECONDS);
+  return audio.subarray(0, Math.min(audio.length, frames * FRAME_BYTES));
+}
+
+function openStream(signal: AbortSignal) {
+  const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", "-probesize", "32", "-analyzeduration", "0", "-f", "mp3", "-i", "pipe:0"];
+  let exe = 0;
+  const start = (): ChildProcess => {
+    const p = spawn(FFPLAY[exe], args, { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+    p.stdin?.on("error", () => {});
+    return p;
+  };
+  let p = start();
+  const pending: Buffer[] = [];
+  p.on("error", () => {
+    // "ffplay" not on PATH: try the full path once, with what was written so far.
+    if (++exe < FFPLAY.length) (p = start(), (player = p), pending.forEach((b) => p.stdin?.write(b)));
+  });
+  player = p;
+  const onAbort = () => p.kill();
+  signal.addEventListener("abort", onAbort, { once: true });
+  return {
+    write(b: Buffer) {
+      pending.push(b);
+      p.stdin?.write(b);
+    },
+    end: () =>
+      new Promise<void>((resolve) => {
+        p.on("exit", () => resolve());
+        p.stdin?.end();
+        if (p.exitCode !== null) resolve();
+      }).finally(() => {
+        signal.removeEventListener("abort", onAbort);
+        if (player === p) player = undefined;
+      }),
+  };
+}
+
+let fileNo = 0;
+async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal) {
+  const file = join(tmpdir(), `whalesong-${process.pid}-${fileNo++ % 4}.mp3`);
+  await writeFile(file, audio);
+  const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
+  try {
+    for (const exe of FFPLAY) {
+      const ok = await new Promise<boolean>((resolve) => {
+        const p = spawn(exe, args, { windowsHide: true, stdio: "ignore" });
+        player = p;
+        const onAbort = () => p.kill();
+        signal.addEventListener("abort", onAbort, { once: true });
+        p.on("error", () => resolve(false));
+        p.on("exit", () => (signal.removeEventListener("abort", onAbort), resolve(true)));
+      });
+      if (ok) return;
+    }
+    throw new Error("ffplay was not found");
+  } finally {
+    player = undefined;
+    unlink(file).catch(() => {});
+  }
+}
