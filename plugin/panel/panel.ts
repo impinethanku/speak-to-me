@@ -35,6 +35,7 @@ const defaults = {
   wordHighlight: true,
   autoRead: true,
   pasteRead: true,
+  notes: true,
   include: "answer" as "answer" | "full",
   rules: { ...defaultRules } as SpeechRules,
   /** Left tab: the chat on screen in Orca. Right tab: the one picked from the list. */
@@ -611,6 +612,7 @@ async function pulse() {
         autoRead: settings.autoRead,
         wanted,
         include: settings.include,
+        notes: settings.notes,
         rules: settings.rules,
         voice: settings.voice,
         rate: signed(settings.rate, "%"),
@@ -795,7 +797,7 @@ const isWin = (shortName: string) => shortName.startsWith(WIN);
 const nameOf = (v: { ShortName: string; Locale: string }) =>
   isWin(v.ShortName) ? v.ShortName.slice(WIN.length).replace(/^Microsoft /, "").replace(/ Desktop$/, "") : voiceName(v.ShortName, v.Locale);
 // "Read new replies aloud" is the worker's on/off switch (shared with Ctrl+Alt+M and the status bar item), handled on its own.
-const SWITCHES = ["pasteRead", "wordHighlight"] as const;
+const SWITCHES = ["notes", "pasteRead", "wordHighlight"] as const;
 const RULE_SELECTS = ["code", "links", "paths", "ids", "tables"] as const;
 
 function paint(key: Slider, value: number) {

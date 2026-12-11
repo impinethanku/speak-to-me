@@ -19,6 +19,8 @@ export type Prefs = {
   /** "current", or the id of the conversation picked in the panel. */
   wanted: string;
   include: "answer" | "full";
+  /** Read the agent's notes as it writes them, before the answer. On unless turned off. */
+  notes?: boolean;
   rules: SpeechRules;
   voice: string;
   rate: string;
@@ -162,7 +164,11 @@ let chats: Chat[] = [];
 let chatsAt = 0;
 const CHATS_MS = 5_000;
 /** Replies waiting to be read, oldest first; one per chat (a newer one replaces it). */
-const queue: { reply: Reply; chat: Chat; at: number }[] = [];
+const queue: { reply: Reply; chat: Chat; at: number; note?: string }[] = [];
+/** Reply id -> how many of its notes were queued, so each note is read once. */
+const notesQueued = new Map<string, number>();
+/** Replies already introduced with "From <bot>.", so their later parts don't repeat it. */
+const introduced = new Set<string>();
 /**
  * A reply that looks finished waits this long, then is checked again before it is read: an agent can be
  * woken straight back up (a hook, a queued message) and carry on, and then this was not its last word.
@@ -215,11 +221,19 @@ async function tick() {
       if (list.length && !isReady(list.at(-1)!)) pending.add(chat.id);
       else pending.delete(chat.id);
       for (const r of list) {
+        // Notes the agent finished while still working are read straight away, in order.
+        const had = notesQueued.get(r.id) ?? 0;
+        const notes = r.notes ?? [];
+        if (notes.length > had) {
+          notesQueued.set(r.id, notes.length);
+          if (!first && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? true))
+            for (const note of notes.slice(had)) queue.push({ reply: r, chat, at: 0, note });
+        }
         if (!isReady(r) || settled.has(r.id)) continue;
         settled.add(r.id);
         // Only replies to the person: a bot answering another agent's mail is not read out.
         if (first || r.fromAgent) continue;
-        const at = queue.findIndex((q) => q.chat.id === chat.id);
+        const at = queue.findIndex((q) => q.chat.id === chat.id && !q.note);
         if (at >= 0) queue.splice(at, 1);
         queue.push({ reply: r, chat, at: Date.now() });
       }
@@ -227,6 +241,17 @@ async function tick() {
     if (reading || !queue.length) return;
     // One on/off switch: the shortcut, the status bar item and the panel's switch all set `muted`.
     if (muted) return void (queue.length = 0);
+    if (queue[0].note) {
+      const { reply: noted, chat, note } = queue.shift()!;
+      const { conversationId } = await deps.pulse(prefs.wanted);
+      const from = conversationId === chat.id || introduced.has(noted.id) ? "" : `From ${botName(chat)}. `;
+      introduced.add(noted.id);
+      const sid = chat.id.slice("chat:".length);
+      readingFrom = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
+      deps.log(`Speak to Me: reading a note from ${noted.id}`);
+      void read(noted, from, note);
+      return;
+    }
     if (Date.now() - queue[0].at < SETTLE_MS) return;
     const { reply: queued, chat } = queue.shift()!;
     const now = (await deps.chatReplies(chat.id.slice("chat:".length), chat.epoch)).find((r) => r.id === queued.id);
@@ -240,11 +265,13 @@ async function tick() {
     const reply = now;
     const { conversationId } = await deps.pulse(prefs.wanted);
     // Replies from a chat other than the one on screen say whose they are first.
-    const from = conversationId === chat.id ? "" : `From ${botName(chat)}. `;
+    const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}. `;
+    introduced.add(reply.id);
     deps.log(`Speak to Me: reading ${reply.id}`);
     const sid = chat.id.slice("chat:".length);
     readingFrom = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
-    void read(reply, from);
+    // When its notes were already read, only the answer is left to read.
+    void read(reply, from, (notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
   } catch (error) {
     deps.log(`Speak to Me: ${(error as Error).message}`);
   } finally {
@@ -275,14 +302,14 @@ function pieces(text: string): string[] {
   return out;
 }
 
-async function read(reply: Reply, from = "") {
+async function read(reply: Reply, from = "", only?: string) {
   if (!deps || !prefs) return;
   stopReading();
   const controller = new AbortController();
   reading = controller;
   const { signal } = controller;
   const { voice, rate, pitch, volume } = prefs;
-  const text = from + speakable(prefs.include === "full" ? reply.full : reply.answer, prefs.rules);
+  const text = from + speakable(only ?? (prefs.include === "full" ? reply.full : reply.answer), prefs.rules);
   const parts = pieces(text);
   if (isWindowsVoice(voice)) return readWindows(parts, { voice, rate, volume }, controller);
   const prosody = { voice, rate, pitch, volume };

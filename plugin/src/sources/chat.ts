@@ -142,7 +142,10 @@ export async function replies(sessionId: string, epoch: string, limit = 30): Pro
       // A turn with no turn item yet is done once a later prompt exists.
       // When the agent has stopped, every reply is finished, even one whose turn item landed under an earlier prompt.
       const done = idle || (d.turnState ? d.turnState !== "running" : i < all.length - 1);
-      return { id: `chat:${sessionId}:${d.id}`, conversationId: `chat:${sessionId}`, at: d.at, prompt: d.prompt, fromAgent: d.fromAgent, answer, full, done, idle, ready };
+      // Notes written while working: text that a tool call came after, so it won't grow any more.
+      const lastTool = d.steps.findLastIndex((s) => s.kind === "tool");
+      const notes = d.steps.slice(0, Math.max(0, lastTool)).flatMap((s) => (s.kind === "text" && s.text.trim() ? [s.text.trim()] : []));
+      return { id: `chat:${sessionId}:${d.id}`, conversationId: `chat:${sessionId}`, at: d.at, prompt: d.prompt, fromAgent: d.fromAgent, answer, full, done, idle, ready, notes };
     })
     .filter((r) => !isSilent(r.answer));
 }

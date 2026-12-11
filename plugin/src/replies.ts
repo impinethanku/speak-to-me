@@ -41,6 +41,8 @@ export type Reply = {
   idle?: boolean;
   /** Orca chats only: the reply ends with the agent's text and the agent moved on (stopped, or the person wrote again). */
   ready?: boolean;
+  /** Orca chats only: the agent's notes so far that a tool call followed, so each one is finished. */
+  notes?: string[];
 };
 
 /** Agents coordinating through Orca answer each other with this when there is nothing to say. */
