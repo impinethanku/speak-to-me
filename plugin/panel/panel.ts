@@ -1120,7 +1120,12 @@ function showVoices(voices: Voice[]) {
         return group;
       }),
   );
-  if (!voices.some((v) => v.ShortName === settings.voice)) setSettings({ voice: defaults.voice });
+  if (!voices.some((v) => v.ShortName === settings.voice)) {
+    // A Windows voice keeps the text on this computer, so never swap it for an online one by itself.
+    const local = settings.voice.startsWith("win:");
+    const next = local ? voices.find((v) => v.ShortName.startsWith("win:"))?.ShortName : defaults.voice;
+    if (next) setSettings({ voice: next });
+  }
   renderSettings();
 }
 
