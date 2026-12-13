@@ -319,8 +319,9 @@ export async function readLatest() {
   const all = await deps.replies(conversationId);
   const latest = all.findLast(isReady) ?? all.at(-1);
   if (!latest) return;
-  // Read here, so it is not read again when its turn in the queue comes.
-  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].reply.id === latest.id) queue.splice(i, 1);
+  // Read here, so it is not read again when its turn in the queue comes. Its notes still are.
+  const waiting = queue.findIndex((q) => q.reply.id === latest.id && !q.note);
+  if (waiting >= 0) queue.splice(waiting, 1);
   void read(latest);
 }
 
@@ -461,9 +462,9 @@ async function readWindows(parts: string[], prosody: { voice: string; rate: stri
 
 async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3") {
   const file = join(tmpdir(), `speak-to-me-${randomUUID()}.${ext}`);
-  await writeFile(file, audio, { mode: 0o600, flag: "wx" }); // only its owner can read it
   const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
   try {
+    await writeFile(file, audio, { mode: 0o600, flag: "wx" }); // only its owner can read it
     for (const exe of FFPLAY) {
       if (signal.aborted) return; // stopped while the file was written
       const ok = await new Promise<boolean>((resolve) => {
