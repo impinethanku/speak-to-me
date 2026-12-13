@@ -1130,6 +1130,11 @@ async function loadVoices() {
   if (cached && Date.now() - cached.at < VOICES_MAX_AGE_MS) return;
   try {
     const voices = await request<Voice[]>("voices");
+    // Only Windows' own voices came back: offline. Keep the full list if there is one, and ask again next time.
+    if (voices.every((v) => v.ShortName.startsWith("win:"))) {
+      if (!cached) showVoices(voices);
+      return;
+    }
     save("voices2", { at: Date.now(), voices });
     showVoices(voices);
   } catch (error) {
