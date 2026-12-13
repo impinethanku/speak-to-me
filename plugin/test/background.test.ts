@@ -14,6 +14,8 @@ const reply = (chat: string, id: string): Reply => ({
   answer: `Answer in ${chat}.`, full: `Answer in ${chat}.`, done: true, idle: true, ready: true,
 } as Reply);
 
+const prefs = { autoRead: true, wanted: "current", include: "answer", rules: {}, voice: "en-US-AvaNeural", rate: "+0%", pitch: "+0Hz", volume: "+0%" } as never;
+
 test("only a new message in the chat being read stops the reading", async () => {
   mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
   const run = async (seconds: number) => {
@@ -41,7 +43,7 @@ test("only a new message in the chat being read stops the reading", async () => 
     },
     log: () => {},
   });
-  background.panelPulse(false, { autoRead: true, wanted: "current", include: "answer", rules: {}, voice: "en-US-AvaNeural", rate: "+0%", pitch: "+0Hz", volume: "+0%" } as never);
+  background.panelPulse(false, prefs);
   const write = (id: string) => (revisions.set(id, `${revisions.get(id)}+`), (asked[id] += 1));
   try {
     await run(2);
@@ -101,7 +103,10 @@ test("a failed lookup is tried again, and turning reading off during one stops i
       if (broken === id) throw new Error("database is locked");
       return replies[id];
     },
-    lastAsked: async (id) => asked[id],
+    lastAsked: async (id) => {
+      if (broken === `asked ${id}`) throw new Error("database is locked");
+      return asked[id];
+    },
     pulse: async () => {
       duringPulse();
       if (broken === "pulse") throw new Error("database is locked");
@@ -112,6 +117,7 @@ test("a failed lookup is tried again, and turning reading off during one stops i
     synth: (text) => (spoken.push(text), new Promise(() => {})),
     log: () => {},
   });
+  background.panelPulse(false, prefs);
   const answer = (chat: string, id: string) => {
     replies[chat] = [...replies[chat], { ...reply(chat, id), answer: `Answer ${chat}${id}.` }];
     revisions.set(chat, `${revisions.get(chat)}+`);
@@ -138,9 +144,32 @@ test("a failed lookup is tried again, and turning reading off during one stops i
     await run(6);
     assert.ok(!heard("Answer C2"));
     broken = "";
-    await run(2);
+    await run(5);
     assert.ok(heard("Answer C2"));
     background.stopReading();
+
+    // A chat whose lookups keep failing does not hold up another chat's reply.
+    broken = "asked C";
+    answer("C", "5");
+    await run(1);
+    answer("D", "5");
+    await run(8);
+    assert.ok(heard("Answer D5") && !heard("Answer C5"));
+    background.stopReading();
+    broken = "";
+    await run(5);
+    assert.ok(heard("Answer C5"));
+    background.stopReading();
+
+    // The person writes again during a lookup that fails: the retry does not read the old reply.
+    broken = "pulse";
+    duringPulse = () => (asked.C = 1.5);
+    answer("C", "6");
+    await run(6);
+    broken = "";
+    duringPulse = () => {};
+    await run(6);
+    assert.ok(!heard("Answer C6"));
 
     // The person writes again while the reply is being looked up.
     duringPulse = () => (asked.C = 2);

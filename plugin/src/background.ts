@@ -167,7 +167,10 @@ let chats: Chat[] = [];
 let chatsAt = 0;
 const CHATS_MS = 5_000;
 /** Replies waiting to be read, oldest first; one per chat (a newer one replaces it). */
-const queue: { reply: Reply; chat: Chat; at: number; note?: string }[] = [];
+const queue: { reply: Reply; chat: Chat; at: number; note?: string; asked?: number }[] = [];
+/** Chat id -> when to look again, after a lookup for its waiting reply failed; meanwhile other chats are read. */
+const retryAt = new Map<string, number>();
+const RETRY_MS = 3_000;
 /** Reply id -> how many of its notes were queued, so each note is read once. */
 const notesQueued = new Map<string, number>();
 /** Replies already introduced with "From <bot>.", so their later parts don't repeat it. */
@@ -200,6 +203,7 @@ function botName(chat: Chat): string {
 async function tick() {
   if (ticking || !deps || !prefs) return;
   ticking = true;
+  let trying: string | undefined;
   try {
     if (Date.now() - chatsAt > CHATS_MS) {
       // "Look around" runs write suggestions, not replies to the person.
@@ -258,23 +262,26 @@ async function tick() {
     if (reading || !queue.length) return;
     // One on/off switch: the shortcut, the status bar item and the panel's switch all set `muted`.
     if (muted) return void (queue.length = 0);
-    // The first in line stays in the queue until every lookup has worked, so a failed one is tried again.
-    const { reply: queued, chat, at, note } = queue[0];
-    if (!note && Date.now() - at < SETTLE_MS) return;
+    const next = queue.find((q) => (retryAt.get(q.chat.id) ?? 0) <= Date.now());
+    if (!next || (!next.note && Date.now() - next.at < SETTLE_MS)) return;
+    trying = next.chat.id;
+    const { reply: queued, chat, note } = next;
+    // It stays in the queue until every lookup has worked, so a failed one is tried again.
+    const remove = () => queue.splice(queue.indexOf(next), 1);
     const sid = chat.id.slice("chat:".length);
-    // Taken before the lookups: a message written while they run is newer, and stops this reading.
-    const asked = await deps.lastAsked(sid);
+    // Taken before the first lookup and kept for a retry: a message written since then is newer, and stops this reading.
+    const asked = (next.asked ??= await deps.lastAsked(sid));
     let reply = queued;
     if (!note) {
       const now = (await deps.chatReplies(sid, chat.epoch)).find((r) => r.id === queued.id);
       if (!now || !isReady(now)) {
         // The agent carried on: forget it for now, it comes back when it is ready again.
-        queue.shift();
+        remove();
         settled.delete(queued.id);
         pending.add(chat.id);
         return;
       }
-      if (now.answer !== queued.answer) return void (queue[0] = { reply: now, chat, at: Date.now() });
+      if (now.answer !== queued.answer) return void Object.assign(next, { reply: now, at: Date.now() });
       reply = now;
     }
     const { conversationId } = await deps.pulse(prefs.wanted);
@@ -282,7 +289,7 @@ async function tick() {
     // Turned off, or something else started playing, during the lookups.
     if (muted) return void (queue.length = 0);
     if (reading) return;
-    queue.shift();
+    remove();
     if (wroteAgain) return;
     // Replies from a chat other than the one on screen say whose they are first.
     const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}. `;
@@ -292,6 +299,7 @@ async function tick() {
     const only = note ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
     void read(reply, from, only, { sid, rev: revs.get(sid), asked });
   } catch (error) {
+    if (trying) retryAt.set(trying, Date.now() + RETRY_MS);
     deps.log(`Speak to Me: ${(error as Error).message}`);
   } finally {
     ticking = false;

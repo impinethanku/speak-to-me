@@ -23,25 +23,32 @@ const QUIET_MS = 20_000;
 
 export type TranscriptConversation = Conversation & { file: string; kind: "claude" | "codex" };
 
-async function tail(file: string): Promise<{ lines: unknown[]; mtime: number }> {
+/** `places` holds where in the file each line starts: unlike its number, that stays the same as the file grows. */
+async function tail(file: string): Promise<{ lines: unknown[]; places: number[]; mtime: number }> {
   const handle = await open(file, "r");
   try {
     const { size, mtimeMs } = await handle.stat();
     const start = Math.max(0, size - TAIL_BYTES);
     const buffer = Buffer.alloc(size - start);
     await handle.read(buffer, 0, buffer.length, start);
-    let text = buffer.toString("utf8");
-    if (start > 0) text = text.slice(text.indexOf("\n") + 1); // drop the cut-off first line
     const lines: unknown[] = [];
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        lines.push(JSON.parse(line));
-      } catch {
-        // a line still being written
+    const places: number[] = [];
+    let from = start > 0 ? buffer.indexOf(10) + 1 : 0; // drop the cut-off first line
+    while (from < buffer.length) {
+      const newline = buffer.indexOf(10, from);
+      const to = newline < 0 ? buffer.length : newline;
+      const line = buffer.toString("utf8", from, to);
+      if (line.trim()) {
+        try {
+          lines.push(JSON.parse(line));
+          places.push(start + from);
+        } catch {
+          // a line still being written
+        }
       }
+      from = to + 1;
     }
-    return { lines, mtime: mtimeMs };
+    return { lines, places, mtime: mtimeMs };
   } finally {
     await handle.close();
   }
@@ -84,7 +91,6 @@ async function files(dir: string, depth: number, pattern: RegExp, since: number)
 
 type ClaudeLine = {
   type?: string;
-  uuid?: string;
   subtype?: string;
   isSidechain?: boolean;
   isMeta?: boolean;
@@ -112,14 +118,13 @@ function claudePrompt(line: ClaudeLine): string | undefined {
 
 type Draft = { id: string; at: number; prompt: string; steps: Step[]; ended: boolean };
 
-function claudeReplies(lines: ClaudeLine[], mtime: number, conversationId: string): Reply[] {
+function claudeReplies(lines: ClaudeLine[], mtime: number, conversationId: string, places?: number[]): Reply[] {
   const drafts: Draft[] = [];
   let draft: Draft | undefined;
   for (const [n, line] of lines.entries()) {
     const prompt = claudePrompt(line);
     if (prompt !== undefined) {
-      // Not the line's position: that changes when the start of a long transcript drops out of what is read.
-      draft = { id: line.uuid ?? line.timestamp ?? String(n), at: Date.parse(line.timestamp ?? "") || 0, prompt: oneLine(prompt), steps: [], ended: false };
+      draft = { id: `${places?.[n] ?? n}:${line.timestamp ?? ""}`, at: Date.parse(line.timestamp ?? "") || 0, prompt: oneLine(prompt), steps: [], ended: false };
       drafts.push(draft);
       continue;
     }
@@ -162,13 +167,13 @@ type CodexLine = {
   payload?: { type?: string; message?: string; role?: string; cwd?: string; id?: string; content?: { type?: string; text?: string }[] };
 };
 
-function codexReplies(lines: CodexLine[], mtime: number, conversationId: string): Reply[] {
+function codexReplies(lines: CodexLine[], mtime: number, conversationId: string, places?: number[]): Reply[] {
   const drafts: Draft[] = [];
   let draft: Draft | undefined;
   for (const [n, line] of lines.entries()) {
     const p = line.payload ?? {};
     if (line.type === "event_msg" && p.type === "user_message") {
-      draft = { id: line.timestamp ?? String(n), at: Date.parse(line.timestamp ?? "") || 0, prompt: oneLine(p.message ?? ""), steps: [], ended: false };
+      draft = { id: `${places?.[n] ?? n}:${line.timestamp ?? ""}`, at: Date.parse(line.timestamp ?? "") || 0, prompt: oneLine(p.message ?? ""), steps: [], ended: false };
       drafts.push(draft);
     } else if (!draft) {
       continue;
@@ -250,8 +255,8 @@ async function describe(c: TranscriptConversation): Promise<TranscriptConversati
 }
 
 export async function replies(c: TranscriptConversation, limit = 30): Promise<Reply[]> {
-  const { lines, mtime } = await tail(c.file);
-  const all = c.kind === "claude" ? claudeReplies(lines as ClaudeLine[], mtime, c.id) : codexReplies(lines as CodexLine[], mtime, c.id);
+  const { lines, places, mtime } = await tail(c.file);
+  const all = c.kind === "claude" ? claudeReplies(lines as ClaudeLine[], mtime, c.id, places) : codexReplies(lines as CodexLine[], mtime, c.id, places);
   return all.slice(-limit);
 }
 

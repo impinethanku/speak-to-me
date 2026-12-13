@@ -24,18 +24,20 @@ test("a long Codex transcript keeps its folder and its replies' ids as it grows"
     { type: "event_msg", timestamp: at(s), payload: { type: "task_complete" } },
   ];
   const file = join(sessions, `rollout-2026-12-14T00-00-00-${uuid(1)}.jsonl`);
-  const start = lines({ type: "session_meta", payload: { cwd: "C:\\work\\app" } }, ...turn(1, 5e6), ...turn(2));
+  const same = turn(2).map((l) => ({ ...l, payload: { ...l.payload, ...(l.payload.message && { message: "Same time" }) } }));
+  const start = lines({ type: "session_meta", payload: { cwd: "C:\\work\\app" } }, ...turn(1, 5e6), ...turn(2), ...same);
   writeFileSync(file, start);
   const id = async () => {
     const [c] = await conversations(new Set());
     const all = await replies(c);
+    assert.equal(new Set(all.map((r) => r.id)).size, all.length);
     return { path: c.path, place: c.place, id: all.find((r) => r.prompt === "Question 2")?.id, count: all.length };
   };
   const short = await id();
   assert.ok(short.path && short.id);
   writeFileSync(file, start + lines(...turn(3, 4e6)));
   const long = await id();
-  assert.equal(long.count, 2); // the first turn is no longer in what is read
+  assert.equal(long.count, 3); // the first turn is no longer in what is read
   assert.deepEqual({ ...long, count: 0 }, { ...short, count: 0 });
 });
 
