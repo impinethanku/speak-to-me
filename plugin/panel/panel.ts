@@ -1121,10 +1121,11 @@ function showVoices(voices: Voice[]) {
       }),
   );
   if (!voices.some((v) => v.ShortName === settings.voice)) {
-    // A Windows voice keeps the text on this computer, so never swap it for an online one by itself.
+    // Replace it only with one of its own kind, and only when that kind was listed: Windows voices keep the
+    // text on this computer, and the Edge ones are missing from the list when offline.
     const local = settings.voice.startsWith("win:");
-    const next = local ? voices.find((v) => v.ShortName.startsWith("win:"))?.ShortName : defaults.voice;
-    if (next) setSettings({ voice: next });
+    const sameKind = voices.find((v) => v.ShortName.startsWith("win:") === local);
+    if (sameKind) setSettings({ voice: local ? sameKind.ShortName : defaults.voice });
   }
   renderSettings();
 }
