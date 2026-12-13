@@ -271,8 +271,8 @@ async function tick() {
     const remove = () => {
       if (queue.includes(next)) queue.splice(queue.indexOf(next), 1);
     };
-    // The session was started over since: what it said before is not read.
-    if (chats.some((c) => c.id === chat.id && c.epoch !== chat.epoch)) return void remove();
+    // The session was started over or is gone: what it said before is not read.
+    if (!chats.some((c) => c.id === chat.id && c.epoch === chat.epoch)) return void remove();
     const sid = chat.id.slice("chat:".length);
     // Taken before the first lookup and kept for a retry: a message written since then is newer, and stops this reading.
     const asked = (next.asked ??= await deps.lastAsked(sid));
@@ -305,6 +305,7 @@ async function tick() {
     void read(reply, from, only, { sid, rev: revs.get(sid), asked });
   } catch (error) {
     if (trying) retryAt.set(trying, Date.now() + RETRY_MS);
+    chatsAt = 0; // the session may have been started over meanwhile
     deps.log(`Speak to Me: ${(error as Error).message}`);
   } finally {
     ticking = false;
@@ -319,9 +320,12 @@ export async function readLatest() {
   const all = await deps.replies(conversationId);
   const latest = all.findLast(isReady) ?? all.at(-1);
   if (!latest) return;
-  // Read here, so it is not read again when its turn in the queue comes. Its notes still are.
-  const waiting = queue.findIndex((q) => q.reply.id === latest.id && !q.note);
-  if (waiting >= 0) queue.splice(waiting, 1);
+  // Read here, so it is not read again when its turn in the queue comes. Its notes are part of the full text only.
+  const full = prefs.include === "full";
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const { reply, note } = queue[i];
+    if (reply.id === latest.id && (note ? full : reply.answer === latest.answer)) queue.splice(i, 1);
+  }
   void read(latest);
 }
 

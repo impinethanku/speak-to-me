@@ -183,6 +183,25 @@ test("a failed lookup is tried again, and turning reading off during one stops i
     await run(6);
     assert.equal(spoken.filter((s) => s.includes("Answer C7")).length, 1);
 
+    // The shortcut reads the answer only: a note that waits is still read, unless the full text was read.
+    for (const [id, include, times] of [["n", "answer", 1], ["f", "full", 0]] as const) {
+      background.panelPulse(false, { ...(prefs as object), include } as never);
+      broken = "pulse";
+      replies.C = [...replies.C, { ...reply("C", id), answer: `Answer C${id}.`, full: "All of it.", notes: [`Note C${id}.`] } as Reply];
+      revisions.set("C", `note ${id}`);
+      await run(2);
+      broken = "";
+      await background.readLatest();
+      await run(1);
+      background.stopReading();
+      await run(6);
+      background.stopReading();
+      assert.equal(spoken.filter((s) => s.includes(`Note C${id}`)).length, times);
+      await run(4);
+      background.stopReading();
+    }
+    background.panelPulse(false, prefs);
+
     // The session is started over while a note waits: the note is not read.
     broken = "pulse";
     replies.C = [...replies.C, { ...reply("C", "8"), answer: "", done: false, notes: ["Note C8."] } as Reply];
