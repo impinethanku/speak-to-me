@@ -95,8 +95,9 @@ test("a failed lookup is tried again, and turning reading off during one stops i
   const spoken: string[] = [];
   let broken = "";
   let duringPulse = () => {};
+  let epoch = "e";
   background.start({
-    chats: async () => ["C", "D"].map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    chats: async () => ["C", "D"].map((id) => ({ id: `chat:${id}`, epoch, title: id })),
     revisions: async () => new Map(revisions),
     chatReplies: async (id) => {
       looked[id]++;
@@ -112,7 +113,7 @@ test("a failed lookup is tried again, and turning reading off during one stops i
       if (broken === "pulse") throw new Error("database is locked");
       return { conversationId: "chat:C", fingerprint: "" };
     },
-    replies: async () => [],
+    replies: async () => replies.C,
     speak: () => new Promise(() => {}),
     synth: (text) => (spoken.push(text), new Promise(() => {})),
     log: () => {},
@@ -170,6 +171,28 @@ test("a failed lookup is tried again, and turning reading off during one stops i
     duringPulse = () => {};
     await run(6);
     assert.ok(!heard("Answer C6"));
+
+    // Read with the shortcut while it waits in line: it is not read a second time.
+    broken = "asked C";
+    answer("C", "7");
+    await run(4);
+    broken = "";
+    await background.readLatest();
+    await run(1);
+    background.stopReading();
+    await run(6);
+    assert.equal(spoken.filter((s) => s.includes("Answer C7")).length, 1);
+
+    // The session is started over while a note waits: the note is not read.
+    broken = "pulse";
+    replies.C = [...replies.C, { ...reply("C", "8"), answer: "", done: false, notes: ["Note C8."] } as Reply];
+    revisions.set("C", "note");
+    await run(4);
+    epoch = "e2";
+    await run(6);
+    broken = "";
+    await run(6);
+    assert.ok(!heard("Note C8"));
 
     // The person writes again while the reply is being looked up.
     duringPulse = () => (asked.C = 2);

@@ -5,6 +5,7 @@
  * makes the speech itself and plays it with ffplay, without a window.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -267,7 +268,11 @@ async function tick() {
     trying = next.chat.id;
     const { reply: queued, chat, note } = next;
     // It stays in the queue until every lookup has worked, so a failed one is tried again.
-    const remove = () => queue.splice(queue.indexOf(next), 1);
+    const remove = () => {
+      if (queue.includes(next)) queue.splice(queue.indexOf(next), 1);
+    };
+    // The session was started over since: what it said before is not read.
+    if (chats.some((c) => c.id === chat.id && c.epoch !== chat.epoch)) return void remove();
     const sid = chat.id.slice("chat:".length);
     // Taken before the first lookup and kept for a retry: a message written since then is newer, and stops this reading.
     const asked = (next.asked ??= await deps.lastAsked(sid));
@@ -288,7 +293,7 @@ async function tick() {
     const wroteAgain = (await deps.lastAsked(sid)) > asked;
     // Turned off, or something else started playing, during the lookups.
     if (muted) return void (queue.length = 0);
-    if (reading) return;
+    if (reading || !queue.includes(next)) return;
     remove();
     if (wroteAgain) return;
     // Replies from a chat other than the one on screen say whose they are first.
@@ -313,7 +318,10 @@ export async function readLatest() {
   if (!conversationId) return;
   const all = await deps.replies(conversationId);
   const latest = all.findLast(isReady) ?? all.at(-1);
-  if (latest) void read(latest);
+  if (!latest) return;
+  // Read here, so it is not read again when its turn in the queue comes.
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].reply.id === latest.id) queue.splice(i, 1);
+  void read(latest);
 }
 
 function pieces(text: string): string[] {
@@ -432,7 +440,6 @@ function openStream(signal: AbortSignal) {
   };
 }
 
-let fileNo = 0;
 /** Windows voices are made locally and fast: the first piece alone so speech starts at once, then the rest. */
 async function readWindows(parts: string[], prosody: { voice: string; rate: string; volume: string }, controller: AbortController) {
   const { signal } = controller;
@@ -453,8 +460,8 @@ async function readWindows(parts: string[], prosody: { voice: string; rate: stri
 }
 
 async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3") {
-  const file = join(tmpdir(), `speak-to-me-${process.pid}-${fileNo++ % 4}.${ext}`);
-  await writeFile(file, audio, { mode: 0o600 });
+  const file = join(tmpdir(), `speak-to-me-${randomUUID()}.${ext}`);
+  await writeFile(file, audio, { mode: 0o600, flag: "wx" }); // only its owner can read it
   const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
   try {
     for (const exe of FFPLAY) {
