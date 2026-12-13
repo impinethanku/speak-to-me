@@ -77,3 +77,95 @@ test("only a new message in the chat being read stops the reading", async () => 
     mock.timers.reset();
   }
 });
+
+test("a failed lookup is tried again, and turning reading off during one stops it", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 2_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const revisions = new Map([["C", "1"], ["D", "1"]]);
+  const asked: Record<string, number> = { C: 1, D: 1 };
+  const replies: Record<string, Reply[]> = { C: [], D: [] };
+  const looked: Record<string, number> = { C: 0, D: 0 };
+  const spoken: string[] = [];
+  let broken = "";
+  let duringPulse = () => {};
+  background.start({
+    chats: async () => ["C", "D"].map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    revisions: async () => new Map(revisions),
+    chatReplies: async (id) => {
+      looked[id]++;
+      if (broken === id) throw new Error("database is locked");
+      return replies[id];
+    },
+    lastAsked: async (id) => asked[id],
+    pulse: async () => {
+      duringPulse();
+      if (broken === "pulse") throw new Error("database is locked");
+      return { conversationId: "chat:C", fingerprint: "" };
+    },
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  const answer = (chat: string, id: string) => {
+    replies[chat] = [...replies[chat], { ...reply(chat, id), answer: `Answer ${chat}${id}.` }];
+    revisions.set(chat, `${revisions.get(chat)}+`);
+  };
+  const heard = (text: string) => spoken.some((s) => s.includes(text));
+  try {
+    await run(7);
+
+    // The lookup fails right after the reply arrives. Another chat's reply is still read.
+    broken = "C";
+    answer("C", "1");
+    answer("D", "1");
+    await run(6);
+    assert.ok(heard("Answer D1") && !heard("Answer C1"));
+    background.stopReading();
+    broken = "";
+    await run(6);
+    assert.ok(heard("Answer C1"));
+    background.stopReading();
+
+    // The last lookup before reading fails: the reply stays in line.
+    broken = "pulse";
+    answer("C", "2");
+    await run(6);
+    assert.ok(!heard("Answer C2"));
+    broken = "";
+    await run(2);
+    assert.ok(heard("Answer C2"));
+    background.stopReading();
+
+    // The person writes again while the reply is being looked up.
+    duringPulse = () => (asked.C = 2);
+    answer("C", "3");
+    await run(6);
+    assert.ok(!heard("Answer C3"));
+
+    // Reading is turned off while the reply is being looked up.
+    duringPulse = () => void background.setMuted(true);
+    answer("C", "4");
+    await run(6);
+    assert.ok(!heard("Answer C4"));
+    assert.equal(background.readingNow(), false);
+    duringPulse = () => {};
+    await background.setMuted(false);
+
+    // A chat that stopped without a final answer is not looked up again until it changes.
+    replies.D = [...replies.D, { ...reply("D", "2"), ready: false }];
+    revisions.set("D", "stopped");
+    await run(2);
+    const before = looked.D;
+    await run(5);
+    assert.equal(looked.D, before);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});

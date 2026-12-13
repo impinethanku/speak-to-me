@@ -635,7 +635,12 @@ async function pulse() {
     }
     if (fingerprint !== shownFingerprint) {
       shownFingerprint = fingerprint;
-      await refreshReplies();
+      try {
+        await refreshReplies();
+      } catch (error) {
+        shownFingerprint = ""; // try again on the next pulse
+        throw error;
+      }
     } else if (replies.length) autoRead(replies);
   } catch (error) {
     setStatus(errorText(error), true);

@@ -47,6 +47,20 @@ async function tail(file: string): Promise<{ lines: unknown[]; mtime: number }> 
   }
 }
 
+/** The first line of a file, without reading the rest; undefined when it is longer than a megabyte. */
+async function firstLine(file: string): Promise<unknown> {
+  const handle = await open(file, "r");
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(1024 * 1024), 0, 1024 * 1024, 0);
+    const end = buffer.subarray(0, bytesRead).indexOf(10);
+    return end < 0 ? undefined : JSON.parse(buffer.toString("utf8", 0, end));
+  } catch {
+    return undefined;
+  } finally {
+    await handle.close();
+  }
+}
+
 async function files(dir: string, depth: number, pattern: RegExp, since: number): Promise<{ path: string; mtime: number }[]> {
   let entries;
   try {
@@ -70,6 +84,7 @@ async function files(dir: string, depth: number, pattern: RegExp, since: number)
 
 type ClaudeLine = {
   type?: string;
+  uuid?: string;
   subtype?: string;
   isSidechain?: boolean;
   isMeta?: boolean;
@@ -103,7 +118,8 @@ function claudeReplies(lines: ClaudeLine[], mtime: number, conversationId: strin
   for (const [n, line] of lines.entries()) {
     const prompt = claudePrompt(line);
     if (prompt !== undefined) {
-      draft = { id: `${n}:${line.timestamp ?? ""}`, at: Date.parse(line.timestamp ?? "") || 0, prompt: oneLine(prompt), steps: [], ended: false };
+      // Not the line's position: that changes when the start of a long transcript drops out of what is read.
+      draft = { id: line.uuid ?? line.timestamp ?? String(n), at: Date.parse(line.timestamp ?? "") || 0, prompt: oneLine(prompt), steps: [], ended: false };
       drafts.push(draft);
       continue;
     }
@@ -152,7 +168,7 @@ function codexReplies(lines: CodexLine[], mtime: number, conversationId: string)
   for (const [n, line] of lines.entries()) {
     const p = line.payload ?? {};
     if (line.type === "event_msg" && p.type === "user_message") {
-      draft = { id: `${n}:${line.timestamp ?? ""}`, at: Date.parse(line.timestamp ?? "") || 0, prompt: oneLine(p.message ?? ""), steps: [], ended: false };
+      draft = { id: line.timestamp ?? String(n), at: Date.parse(line.timestamp ?? "") || 0, prompt: oneLine(p.message ?? ""), steps: [], ended: false };
       drafts.push(draft);
     } else if (!draft) {
       continue;
@@ -169,6 +185,12 @@ function codexReplies(lines: CodexLine[], mtime: number, conversationId: string)
 
 // ---------- listing ----------
 
+/** Conversations listed, and transcripts opened at most to find them. */
+const LISTED = 25;
+const OPENED = 100;
+/** Transcripts that belong to a chat, so they are opened only once. */
+const ownedByChat = new Set<string>();
+
 /** Terminal conversations from the last few days, skipping the ones Orca's chat owns. */
 export async function conversations(chatNativeIds: Set<string>, claudeHomesFromChat: string[] = []): Promise<TranscriptConversation[]> {
   const since = Date.now() - RECENT_MS;
@@ -177,7 +199,7 @@ export async function conversations(chatNativeIds: Set<string>, claudeHomesFromC
   for (const home of claudeHomes(claudeHomesFromChat)) {
     for (const { path, mtime } of await files(join(home, "projects"), 1, /^[0-9a-f-]{36}\.jsonl$/, since)) {
       const session = basename(path, ".jsonl");
-      if (chatNativeIds.has(session)) continue;
+      if (chatNativeIds.has(session) || ownedByChat.has(path)) continue;
       found.push({ id: `claude:${session}`, source: "terminal", agent: "claude", title: "", place: "", path: "", updatedAt: mtime, askedAt: 0, file: path, kind: "claude" });
     }
   }
@@ -188,10 +210,13 @@ export async function conversations(chatNativeIds: Set<string>, claudeHomesFromC
   }
 
   found.sort((a, b) => b.updatedAt - a.updatedAt);
-  const recent = found.slice(0, 25);
-  // Titles and folders come from inside the files; only the listed ones are opened.
-  const named = await Promise.all(recent.map((c) => describe(c).catch(() => null)));
-  return named.filter((c): c is TranscriptConversation => c !== null);
+  // Titles and folders come from inside the files, newest first, until enough have something to read.
+  const listed: TranscriptConversation[] = [];
+  for (let i = 0; i < Math.min(found.length, OPENED) && listed.length < LISTED; i += LISTED) {
+    const named = await Promise.all(found.slice(i, i + LISTED).map((c) => describe(c).catch(() => null)));
+    listed.push(...named.filter((c): c is TranscriptConversation => c !== null));
+  }
+  return listed.slice(0, LISTED);
 }
 
 /** Fills in title and folder, or returns null for a transcript with nothing to read or owned by a chat. */
@@ -199,7 +224,10 @@ async function describe(c: TranscriptConversation): Promise<TranscriptConversati
   const { lines } = await tail(c.file);
   if (c.kind === "claude") {
     const typed = lines as ClaudeLine[];
-    if (typed.some((l) => l.entrypoint === "orca" || l.entrypoint?.startsWith("sdk"))) return null; // a chat's own transcript
+    if (typed.some((l) => l.entrypoint === "orca" || l.entrypoint?.startsWith("sdk"))) {
+      ownedByChat.add(c.file);
+      return null;
+    }
     if (!typed.some((l) => l.type === "assistant")) return null;
     const title = typed.findLast((l) => l.type === "ai-title")?.aiTitle ?? typed.findLast((l) => l.type === "summary")?.summary;
     const firstPrompt = typed.map(claudePrompt).find((p) => p);
@@ -214,7 +242,8 @@ async function describe(c: TranscriptConversation): Promise<TranscriptConversati
   }
   const typed = lines as CodexLine[];
   if (!typed.some((l) => l.payload?.type === "agent_message")) return null;
-  const meta = typed.find((l) => l.type === "session_meta")?.payload;
+  // It is the first line, which a long transcript's tail no longer holds.
+  const meta = (typed.find((l) => l.type === "session_meta") ?? ((await firstLine(c.file)) as CodexLine | undefined))?.payload;
   const firstPrompt = typed.find((l) => l.payload?.type === "user_message")?.payload?.message;
   const asked = typed.findLast((l) => l.payload?.type === "user_message")?.timestamp;
   return { ...c, title: oneLine(firstPrompt ?? "Codex", 80), place: placeOf(meta?.cwd), path: pathOf(meta?.cwd), askedAt: Date.parse(asked ?? "") || 0 };
