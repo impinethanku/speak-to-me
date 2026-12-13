@@ -1129,11 +1129,12 @@ async function loadVoices() {
   if (cached?.voices.length) showVoices(cached.voices);
   if (cached && Date.now() - cached.at < VOICES_MAX_AGE_MS) return;
   try {
-    const voices = await request<Voice[]>("voices");
-    // Only Windows' own voices came back: offline. Show them with the saved Edge ones, and ask again next time.
+    let voices = await request<Voice[]>("voices");
+    // Only Windows' own voices came back: offline. Keep the saved Edge ones with them, and ask again next time (at: 0).
     const isWindows = (v: Voice) => v.ShortName.startsWith("win:");
-    if (voices.every(isWindows)) return showVoices([...(cached?.voices ?? []).filter((v) => !isWindows(v)), ...voices]);
-    save("voices2", { at: Date.now(), voices });
+    const offline = voices.every(isWindows);
+    if (offline) voices = [...(cached?.voices ?? []).filter((v) => !isWindows(v)), ...voices];
+    save("voices2", { at: offline ? 0 : Date.now(), voices });
     showVoices(voices);
   } catch (error) {
     if (cached) return;
