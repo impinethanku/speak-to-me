@@ -1126,6 +1126,7 @@ function showVoices(voices: Voice[]) {
     const local = settings.voice.startsWith("win:");
     const sameKind = voices.find((v) => v.ShortName.startsWith("win:") === local);
     if (sameKind) setSettings({ voice: local ? sameKind.ShortName : defaults.voice });
+    else ui.voice.replaceChildren(new Option(settings.voice, settings.voice));
   }
   renderSettings();
 }
@@ -1142,6 +1143,7 @@ async function loadVoices() {
     if (offline) voices = [...(cached?.voices ?? []).filter((v) => !isWindows(v)), ...voices];
     save("voices2", { at: offline ? 0 : Date.now(), voices });
     showVoices(voices);
+    if (!voices.some((v) => isWindows(v) === isWin(settings.voice))) setStatus("Could not load the Edge voices. Windows voices work offline.", true);
   } catch (error) {
     if (cached) return;
     ui.voice.replaceChildren(new Option(settings.voice, settings.voice));
